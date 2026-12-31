@@ -1,0 +1,20 @@
+// Verify the single-file build boots from file:// and drives.
+import { chromium } from 'playwright-core';
+const file = process.argv[2];
+const exe = process.env.HOME + '/.cache/ms-playwright/chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell';
+const browser = await chromium.launch({ executablePath: exe, args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--no-sandbox'] });
+const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+const errors = [];
+page.on('pageerror', e => errors.push(e.message));
+await page.addInitScript(() => localStorage.setItem('yemenRoadsSave', JSON.stringify({ prefs: { quality: 'low' } })));
+await page.goto('file://' + file);
+await page.waitForFunction(() => window.__yemenRoads?.world, null, { timeout: 30000 });
+await page.evaluate(() => { window.__yemenRoads.loadRoad('turbah', 51000); window.__yemenRoads.setMode('drive'); });
+await page.keyboard.down('KeyW');
+await page.waitForFunction(() => window.__yemenRoads.playerD > 51040, null, { timeout: 45000 }).catch(() => {});
+await page.keyboard.up('KeyW');
+const st = await page.evaluate(() => ({ d: Math.round(window.__yemenRoads.playerD), speed: document.getElementById('speed').textContent }));
+console.log('single-file:', JSON.stringify(st), 'errors:', errors.length ? errors : 'none');
+await page.screenshot({ path: '/tmp/yemen-shots/single-turbah.png' });
+await browser.close();
+process.exit(errors.length || st.d <= 51040 ? 1 : 0);

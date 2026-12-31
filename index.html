@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>طرق اليمن — لعبة قيادة</title>
+<meta name="version" content="1.1.0">
+<style>
+:root{--gold:#e8b64c;--ink:#10151d;--panel:rgba(13,18,26,.86);--panel2:rgba(22,30,42,.92);--txt:#f4efe4;--mut:#b9c2cf;--acc:#2e9e6b;--red:#e05252}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#0b0f16;font-family:"Segoe UI",Tahoma,Arial,sans-serif;color:var(--txt)}
+#game{position:fixed;inset:0}
+canvas.webgl{display:block;width:100%;height:100%;touch-action:none}
+button{font-family:inherit;cursor:pointer}
+.hidden{display:none!important}
+/* ===== top bar / menu ===== */
+#topbar{position:fixed;top:0;right:0;left:0;display:flex;align-items:center;gap:6px;padding:8px 10px;z-index:30;background:linear-gradient(180deg,rgba(5,8,12,.72),transparent);pointer-events:none;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;flex-wrap:nowrap}
+#topbar::-webkit-scrollbar{display:none}
+#topbar>*{flex:none}
+#topbar>*{pointer-events:auto}
+#logo{font-weight:900;font-size:20px;letter-spacing:.2px;text-shadow:0 2px 8px #000}
+#logo span{color:var(--gold)}
+.navbtn{background:var(--panel);color:var(--txt);border:1px solid rgba(255,255,255,.16);border-radius:11px;padding:8px 11px;font-size:13.5px;font-weight:700;backdrop-filter:blur(6px);white-space:nowrap}
+.navbtn.on{border-color:var(--gold);color:var(--gold)}
+#spacer{flex:1}
+#startBtn{background:linear-gradient(180deg,#f3c65e,#d99a26);color:#241a05;border:none;border-radius:13px;padding:10px 20px;font-size:15.5px;font-weight:900;box-shadow:0 6px 22px rgba(217,154,38,.45);position:sticky;left:0;white-space:nowrap}
+.panel{position:fixed;z-index:29;top:56px;right:8px;left:8px;width:calc(100vw - 16px);max-width:880px;margin:0 auto;background:var(--panel2);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:13px;backdrop-filter:blur(10px);max-height:calc(100dvh - 72px);overflow:auto}
+.panel h2{margin:2px 0 12px;font-size:19px}
+.panel h2 span{color:var(--gold)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px}
+.card{background:rgba(255,255,255,.05);border:2px solid rgba(255,255,255,.12);border-radius:14px;padding:14px;text-align:right;color:var(--txt);width:100%}
+.card.sel{border-color:var(--gold);background:rgba(232,182,76,.12)}
+.card h3{margin:0 0 6px;font-size:17px}
+.card p{margin:0;color:var(--mut);font-size:13px;line-height:1.7}
+.card .big{font-size:26px;font-weight:900;color:var(--gold)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.row label{font-size:14px;color:var(--mut);min-width:110px}
+.chip{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);color:var(--txt);border-radius:999px;padding:8px 14px;font-size:14px;font-weight:700}
+.chip.on{background:var(--gold);color:#241a05;border-color:var(--gold)}
+select,input[type=range]{accent-color:var(--gold)}
+select{background:#1a2331;color:var(--txt);border:1px solid rgba(255,255,255,.25);border-radius:10px;padding:8px;font-size:14px}
+#garageInfo{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+#vehName{font-size:24px;font-weight:900}
+.stat{min-width:130px;flex:1}
+.stat small{color:var(--mut)}
+.bar{height:8px;background:rgba(255,255,255,.12);border-radius:99px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),var(--gold))}
+.swatch{width:34px;height:34px;border-radius:50%;border:3px solid rgba(255,255,255,.35);padding:0}
+.swatch.on{border-color:var(--gold);transform:scale(1.12)}
+.arrowbtn{background:var(--panel);border:1px solid rgba(255,255,255,.2);color:var(--txt);width:46px;height:46px;border-radius:50%;font-size:20px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:8px;border-bottom:1px solid rgba(255,255,255,.1);text-align:right}
+.note{color:var(--mut);font-size:12.5px;line-height:1.8}
+#loading{position:fixed;inset:0;z-index:60;background:#0b0f16;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px}
+#loading .t{font-size:30px;font-weight:900}#loading .t span{color:var(--gold)}
+.spin{width:46px;height:46px;border-radius:50%;border:5px solid rgba(255,255,255,.15);border-top-color:var(--gold);animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* ===== HUD ===== */
+#hud{position:fixed;inset:0;z-index:20;pointer-events:none}
+#hudTop{position:absolute;top:8px;right:10px;left:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.hudbox{background:rgba(13,18,26,.52);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:5px 9px;backdrop-filter:blur(5px);pointer-events:auto}
+#minimap{width:82px;height:82px;display:block}
+#hudMid{text-align:center;font-weight:800;font-size:12.5px;line-height:1.45;max-width:44vw}
+#hudMid small{color:var(--mut);font-weight:600}
+#turnArrow{font-size:20px;color:var(--gold);line-height:1}
+#speedBox{text-align:center;min-width:76px}
+#speed{font-size:29px;font-weight:900;line-height:1}
+#speedBox small{color:var(--mut)}
+#dmgBar{height:7px;background:rgba(255,255,255,.15);border-radius:99px;overflow:hidden;margin-top:6px}
+#dmgFill{height:100%;width:0;background:var(--red)}
+#msg{position:absolute;top:24%;right:0;left:0;text-align:center;font-size:26px;font-weight:900;text-shadow:0 3px 12px #000;opacity:0;transition:opacity .3s}
+#checkpointTag{position:absolute;top:100px;right:0;left:0;text-align:center;color:var(--gold);font-weight:800;font-size:12px;text-shadow:0 2px 8px #000}
+/* touch controls */
+.touch{position:absolute;bottom:calc(14px + env(safe-area-inset-bottom));display:flex;gap:12px;pointer-events:auto}
+#touchSteer{right:14px}
+#touchPedals{left:14px;align-items:flex-end}
+.tbtn{width:60px;height:60px;border-radius:50%;background:rgba(13,18,26,.55);border:2px solid rgba(255,255,255,.35);color:#fff;font-size:28px;font-weight:900;backdrop-filter:blur(4px);touch-action:none;user-select:none}
+.tbtn:active,.tbtn.held{background:rgba(232,182,76,.75);color:#241a05}
+.tbtn.pedal{width:66px;height:84px;border-radius:20px;font-size:15px}
+#btnGas{background:rgba(46,158,107,.5)}#btnBrake{background:rgba(224,82,82,.5)}
+.smallbtns{position:absolute;bottom:calc(108px + env(safe-area-inset-bottom));left:14px;display:flex;gap:6px;pointer-events:auto}
+.sbtn{width:45px;height:45px;border-radius:50%;background:rgba(13,18,26,.55);border:1.5px solid rgba(255,255,255,.35);color:#fff;font-size:13px;font-weight:800;touch-action:none;user-select:none}
+.sbtn.on{border-color:var(--gold);color:var(--gold)}
+#wheel{position:absolute;bottom:calc(10px + env(safe-area-inset-bottom));right:14px;width:150px;height:150px;border-radius:50%;border:14px solid rgba(20,26,36,.8);background:radial-gradient(circle,transparent 52%,rgba(255,255,255,.06) 53%);pointer-events:auto;touch-action:none}
+#wheel::after{content:"";position:absolute;inset:38%;border-radius:50%;background:rgba(20,26,36,.9);border:2px solid var(--gold)}
+#fps{position:absolute;bottom:6px;right:0;left:0;text-align:center;color:rgba(255,255,255,.55);font-size:11px}
+#panelGarage{max-width:600px;top:auto;bottom:84px}
+@media (max-width:900px){#logo{display:none}.navbtn{padding:7px 9px;font-size:12px}#spacer{display:none}}
+@media (max-height:500px){.panel{top:50px;max-height:calc(100dvh - 60px);padding:10px}.panel h2{font-size:16px;margin-bottom:8px}#minimap{width:64px;height:64px}#speed{font-size:24px}.tbtn{width:54px;height:54px}.tbtn.pedal{width:60px;height:74px}.smallbtns{bottom:calc(94px + env(safe-area-inset-bottom))}}
+@media (max-width:640px){.navbtn{padding:7px 8px;font-size:11.5px}#startBtn{padding:9px 14px;font-size:14px}#minimap{width:70px;height:70px}#speed{font-size:25px}#hudMid{font-size:11.5px}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="loading"><div class="t">طرق <span>اليمن</span></div><div class="spin"></div><div id="loadTxt">جارٍ تحميل الطرق الحقيقية…</div></div>
+
+<div id="topbar" class="hidden">
+  <div id="logo">طرق <span>اليمن</span></div>
+  <button class="navbtn" data-panel="panelRoad">الطريق</button>
+  <button class="navbtn" data-panel="panelRegions">المناطق</button>
+  <button class="navbtn" data-panel="panelGarage">الكراج</button>
+  <button class="navbtn" data-panel="panelSky">الوقت والطقس</button>
+  <button class="navbtn" data-panel="panelRadio">الراديو</button>
+  <button class="navbtn" data-panel="panelScores">الترتيب</button>
+  <button class="navbtn" data-panel="panelSettings">الإعدادات</button>
+  <div id="spacer"></div>
+  <button id="startBtn">ابدأ القيادة</button>
+</div>
+
+<section id="panelRoad" class="panel hidden"><h2>اختر <span>طريقك</span></h2><div class="cards" id="roadCards"></div>
+<p class="note">المسارات والارتفاعات من بيانات جغرافية مفتوحة حقيقية (OpenStreetMap ومصدر ارتفاعات موثق داخل اللعبة). المحلات المسماة من الخريطة حيث توجد، وباقي المباني قوالب يمنية من تصميمنا.</p></section>
+
+<section id="panelRegions" class="panel hidden"><h2>المناطق — <span>روح مباشرة</span></h2>
+<div class="row"><input id="regionSearch" type="search" placeholder="ابحث عن منطقة أو سوق أو حي…" style="flex:1;background:#1a2331;color:var(--txt);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:11px;font-size:15px"></div>
+<div id="regionList"></div>
+<p class="note">النقاط «الجاهزة» على طرق مبنية فعلًا ببيانات حقيقية، والباقي مداخل قائمة بحالة صادقة حتى تُبنى حزمها. إحداثيات النقاط من OpenStreetMap.</p></section>
+
+<section id="panelGarage" class="panel hidden"><h2>الكراج</h2>
+<div id="garageInfo">
+  <button class="arrowbtn" id="vehPrev">›</button>
+  <div style="flex:1;min-width:200px"><div id="vehName"></div><div class="note" id="vehDesc"></div></div>
+  <button class="arrowbtn" id="vehNext">‹</button>
+</div>
+<div class="row" id="vehStats"></div>
+<div class="row"><label>اللون</label><span id="swatches" class="row" style="margin:0"></span></div>
+<div class="row"><label>التجهيز</label><button class="chip" id="cargoChip">عفش وحمولة</button></div>
+</section>
+
+<section id="panelSky" class="panel hidden"><h2>الوقت <span>والطقس</span></h2>
+<div class="row"><label>الوقت</label><span id="timeChips"></span></div>
+<div class="row"><label>الطقس</label><span id="weatherChips"></span></div>
+<p class="note">الطقس المتغير قد يجلب مطرًا مفاجئًا في الجبال. الليل يشغّل الأنوار تلقائيًا.</p></section>
+
+<section id="panelRadio" class="panel hidden"><h2>راديو <span>المحافظات</span></h2>
+<div class="row" id="radioChips"></div>
+<p class="note">محطات بأسماء المحافظات بموسيقى إجرائية مولّدة داخل اللعبة على مقامات يمنية الروح — ليست بثوثًا إذاعية حقيقية.</p></section>
+
+<section id="panelScores" class="panel hidden"><h2>أفضل <span>الأزمنة</span> على جهازك</h2><div id="scoresTbl"></div>
+<p class="note">الترتيب محلي على هذا الجهاز في النسخة الأولى.</p></section>
+
+<section id="panelSettings" class="panel hidden"><h2>الإعدادات</h2>
+<div class="row"><label>جودة الرسوم</label><span id="qualityChips"></span></div>
+<div class="row"><label>التحكم باللمس</label><span id="controlChips"></span></div>
+<div class="row"><label>البريك التلقائي</label><button class="chip" id="autoBrakeChip">مفعّل</button><span class="note">يخفف قبل اللفات وخلف السيارات</span></div>
+<div class="row"><label>الصوت</label><input type="range" id="volRange" min="0" max="100" value="80"></div>
+<div class="row"><label>حساسية التوجيه</label><input type="range" id="sensRange" min="50" max="160" value="100"></div>
+<p class="note">كمبيوتر: الأسهم أو WASD للقيادة، مسافة فرامل يد، H بوري، C كاميرا، B بريك تلقائي، R إعادة للطريق، Esc قائمة.</p>
+<p class="note" id="creditsNote"></p>
+<div class="row"><label>معلوماتي</label><span class="note" style="font-size:14px;color:var(--txt);font-weight:700">Dev Mishari</span>
+<a class="chip" style="text-decoration:none;color:var(--txt)" href="https://github.com/devmishari2007/YemenRoads" target="_blank" rel="noopener">GitHub — سورس اللعبة</a></div></section>
+
+<div id="hud" class="hidden">
+  <div id="hudTop">
+    <div class="hudbox"><canvas id="minimap" width="236" height="236"></canvas></div>
+    <div class="hudbox" id="hudMid"><div id="turnArrow">↑</div><div id="hudRoad"></div><small id="hudProg"></small><div><small id="hudTime"></small></div></div>
+    <div class="hudbox" id="speedBox"><div id="speed">0</div><small>كم/ساعة</small><div id="dmgBar"><div id="dmgFill"></div></div><small id="dmgTxt">الضرر 0٪</small></div>
+  </div>
+  <div id="msg"></div><div id="checkpointTag"></div>
+  <div class="smallbtns">
+    <button class="sbtn" id="btnHorn">بوري</button>
+    <button class="sbtn" id="btnCam">كاميرا</button>
+    <button class="sbtn" id="btnAuto">بريك<br>تلقائي</button>
+    <button class="sbtn" id="btnPause">القائمة</button>
+  </div>
+  <div class="touch" id="touchSteer"><button class="tbtn" id="btnRight">▶</button><button class="tbtn" id="btnLeft">◀</button></div>
+  <div id="wheel" class="hidden"></div>
+  <div class="touch" id="touchPedals"><button class="tbtn pedal" id="btnBrake">بريك</button><button class="tbtn pedal" id="btnGas">بنزين</button></div>
+  <div id="fps"></div>
+</div>
+
+<script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","rapier":"./vendor/rapier.es.js"}}</script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

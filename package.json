@@ -1,0 +1,23 @@
+{
+  "name": "yemen-roads",
+  "version": "1.1.0",
+  "description": "Arabic 3D driving game on real Yemeni roads (Three.js + Rapier)",
+  "main": "index.html",
+  "scripts": {
+    "test": "node tools/test_game.mjs /tmp/yemen-shots",
+    "test:data": "python3 tools/test_data.py",
+    "build:single": "python3 tools/build_single.py dist/yemen-roads.html",
+    "fetch-data": "python3 tools/fetch_data.py"
+  },
+  "keywords": [],
+  "author": "Dev Mishari",
+  "license": "MIT",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.14.0",
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1"
+  }
+}
