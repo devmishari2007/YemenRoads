@@ -1,6 +1,6 @@
 {
   "name": "yemen-roads",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Arabic 3D driving game on real Yemeni roads (Three.js + Rapier)",
   "main": "index.html",
   "scripts": {

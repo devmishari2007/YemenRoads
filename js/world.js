@@ -14,6 +14,23 @@ const ROAD_STYLE = {
   taizcity: { width: 10.5, green: .18, rock: .1, town: 1, valley: .12, terraces: false, trees: .35 },
   sabr: { width: 7.0, green: .85, rock: .3, town: .45, valley: 1.05, terraces: true, trees: 1 },
   turbah: { width: 9.5, green: .55, rock: .3, town: .6, valley: .45, terraces: true, trees: .7 },
+  mansoura: { width: 8.6, green: .5, rock: .28, town: .85, valley: .4, terraces: true, trees: .65 },
+  souqsabt: { width: 8.6, green: .55, rock: .3, town: .85, valley: .5, terraces: true, trees: .7 },
+};
+// Market hearts (metres along route): continuous shop rows + crowds build
+// around these. Centres are the documented OSM market points projected on
+// each route (التربة المركز at the line's end, الصافية/السمسرة/النشمة on
+// the corridor, المنصورة/سوق السبت at their branch ends, تعز streets whole).
+const MARKETS = {
+  turbah: [{ d: 75400, r: 950, s: 1 }, { d: 52008, r: 620, s: .95 }, { d: 55856, r: 620, s: .95 },
+           { d: 34644, r: 720, s: .8 }, { d: 300, r: 700, s: .7 }],
+  taizcity: [{ d: 2000, r: 2700, s: 1 }],
+  mansoura: [{ d: 12170, r: 850, s: 1 }, { d: 600, r: 500, s: .45 }],
+  souqsabt: [{ d: 7920, r: 850, s: 1 }, { d: 600, r: 500, s: .45 }],
+  dhamar: [{ d: 500, r: 950, s: .8 }, { d: 84500, r: 1300, s: .9 }, { d: 57907, r: 700, s: .7 }],
+  sabr: [{ d: 500, r: 650, s: .55 }, { d: 17000, r: 750, s: .6 }],
+  hayjat: [{ d: 350, r: 550, s: .45 }],
+  thirah: [{ d: 350, r: 500, s: .35 }],
 };
 
 export class RoadWorld {
@@ -22,9 +39,15 @@ export class RoadWorld {
     this.road = road; this.style = ROAD_STYLE[road.id] || ROAD_STYLE.hayjat;
     this.width = this.style.width;
     this.group = new THREE.Group(); scene.add(this.group);
-    this.chunks = new Map(); this.chunkLen = 240;
+    this.chunks = new Map(); this.chunkLen = 320;
     this.quality = quality;
     this.buildSamples();
+    // Data distM is measured on the raw OSRM geometry; the resampled
+    // polyline is slightly shorter. Scale POI/building distances so a
+    // documented centre never lands past the built end of the road.
+    this.dScale = this.length / ((road.lengthKm || this.length / 1000) * 1000);
+    this.pois = (road.pois || []).map(p => ({ ...p, distM: p.distM * this.dScale }));
+    this.buildings = (road.buildings || []).map(b => ({ ...b, distM: b.distM * this.dScale }));
     this.makeMaterials();
     this.checkpoints = [];
     if (this.length > 14000) { // long corridors: fuel-station save points
@@ -85,17 +108,24 @@ export class RoadWorld {
     const THREE = this.THREE;
     this.matAsphalt = new THREE.MeshLambertMaterial({ map: T.asphaltTexture(THREE, this.width > 9 ? 2 : 1), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.matShoulder = new THREE.MeshLambertMaterial({ map: T.dirtTexture(THREE), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    this.matTerrain = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0x191310, side: THREE.DoubleSide });
+    this.matTerrain = new THREE.MeshLambertMaterial({ map: T.dirtTexture(THREE), vertexColors: true, emissive: 0x191310 });
     this.matSidewalk = new THREE.MeshLambertMaterial({ map: T.concreteTexture(THREE), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.matConcrete = new THREE.MeshLambertMaterial({ color: 0xcac4b6 });
     this.matRock = new THREE.MeshLambertMaterial({ color: 0x8a7a68 });
     this.matTrunk = new THREE.MeshLambertMaterial({ color: 0x5b4230 });
     this.matCanopy = new THREE.MeshLambertMaterial({ color: 0xffffff }); // per-instance greens
     this.matPole = new THREE.MeshLambertMaterial({ color: 0x4a4f55 });
-    this.facades = [0, 1, 2, 3, 4].map(i => new THREE.MeshLambertMaterial({ map: T.facadeTexture(THREE, i) }));
+    const glowTex = T.facadeGlowTexture(THREE);
+    this.facades = [0, 1, 2, 3, 4, 5].map(i => new THREE.MeshLambertMaterial({
+      map: T.facadeTexture(THREE, i), emissive: 0xffffff, emissiveMap: glowTex, emissiveIntensity: 0 }));
     this.roofMat = new THREE.MeshLambertMaterial({ color: 0x9a8a74 });
-    this.shopMats = [0, 1, 3, 5, 7, 9, 12, 15].map(i =>
-      new THREE.MeshLambertMaterial({ map: T.shopSignTexture(THREE, i) }));
+    // shop signs/fronts: one atlas each, emissive so they read as lit signs
+    const signTex = T.signAtlas(THREE), frontTex = T.frontAtlas(THREE);
+    this.matSignAtlas = new THREE.MeshLambertMaterial({ map: signTex, emissive: 0xffffff, emissiveMap: signTex, emissiveIntensity: .38 });
+    this.matFrontAtlas = new THREE.MeshLambertMaterial({ map: frontTex, emissive: 0xffffff, emissiveMap: frontTex, emissiveIntensity: .3 });
+    this.matApron = new THREE.MeshLambertMaterial({ map: T.concreteTexture(THREE), polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.matGlow = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true, opacity: 0, depthWrite: false });
+    this.matWire = new THREE.LineBasicMaterial({ color: 0x14181e, transparent: true, opacity: .75 });
     this.matFuel = new THREE.MeshLambertMaterial({ map: T.fuelTexture(THREE) });
     this.matPharm = new THREE.MeshLambertMaterial({ map: T.pharmacyTexture(THREE) });
     this.matChevL = new THREE.MeshBasicMaterial({ map: T.chevronTexture(THREE, -1) });
@@ -175,7 +205,21 @@ export class RoadWorld {
     }
     return h - .22;
   }
+  marketFactor(d) {
+    const dd = d / (this.dScale || 1); // MARKETS are in data metres
+    let m = 0;
+    for (const mk of (MARKETS[this.road.id] || [])) {
+      const z = (dd - mk.d) / mk.r;
+      m = Math.max(m, mk.s * Math.exp(-z * z));
+    }
+    return m;
+  }
   townFactor(d) {
+    const mk = this.marketFactor(d);
+    if (mk > .3) return Math.max(mk, this.townBase(d));
+    return this.townBase(d);
+  }
+  townBase(d) {
     const st = this.style;
     if (this.road.id === 'taizcity') return 1;
     if (this.road.id === 'dhamar' || this.road.id === 'turbah') {
@@ -188,10 +232,10 @@ export class RoadWorld {
   }
 
   update(playerD) {
-    const ahead = this.quality === 'high' ? 840 : this.quality === 'low' ? 460 : 540;
-    const c0 = Math.floor((playerD - 240) / this.chunkLen), c1 = Math.floor((playerD + ahead) / this.chunkLen);
+    const ahead = this.quality === 'high' ? 800 : this.quality === 'low' ? 400 : 440;
+    const c0 = Math.floor((playerD - 150) / this.chunkLen), c1 = Math.floor((playerD + ahead) / this.chunkLen);
     for (let c = c0; c <= c1; c++) {
-      if (c < -1 || c * this.chunkLen > this.length + this.chunkLen) continue;
+      if (c < -1 || c * this.chunkLen > this.length) continue; // never build past the end (empty trimesh crashes Rapier)
       if (!this.chunks.has(c)) this.buildChunk(c);
     }
     for (const [c, ch] of this.chunks) {
@@ -243,6 +287,15 @@ export class RoadWorld {
         (this.road.id === 'taizcity' || this.road.id === 'dhamar') ? this.matSidewalk : this.matShoulder);
       group.add(sh);
     }
+    // paved market forecourt where shop rows stand
+    const marketMid = this.marketFactor((d0 + d1) / 2);
+    if (marketMid > .22 || this.road.id === 'taizcity') {
+      for (const sd of [-1, 1]) {
+        const lo = sd < 0 ? -(W / 2 + 5.4) : W / 2, hi = sd < 0 ? -W / 2 : W / 2 + 5.4;
+        const ap = new THREE.Mesh(ribbon(lo, hi, -.005, 7), this.matApron);
+        ap.receiveShadow = true; group.add(ap);
+      }
+    }
     // physics trimesh: road + shoulders + near banks
     {
       const offs = [-W / 2 - 9, -W / 2 - 2.6, -W / 2, W / 2, W / 2 + 2.6, W / 2 + 9];
@@ -278,10 +331,11 @@ export class RoadWorld {
         cSand = new THREE.Color(0xbaa071), tmp = new THREE.Color(), tmp2 = new THREE.Color();
       const hash = (a, b) => { const x = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return x - Math.floor(x); };
       for (const offs of strips) {
-        const pos = [], col = [], idx = [];
+        const pos = [], col = [], uv = [], idx = [];
         rows.forEach((r, i) => {
           const d = d0 + i * step;
           for (const off of offs) {
+            uv.push(d / 17, off / 17);
             const h = this.terrainH(d, off, r.valley);
             pos.push(r.pos.x + r.normal.x * off, r.pos.y + h, r.pos.z + r.normal.z * off);
             const ad = Math.abs(off);
@@ -309,8 +363,8 @@ export class RoadWorld {
             }
             tmp.lerp(patch > .45 ? cGreen : cGreen2, clamp(greenAmt, 0, .88));
             if (ad < 16 && this.road.id !== 'taizcity') tmp.lerp(cSand, .3); // dusty verge
-            const shade = .88 + n * .22 + patch * .08;
-            col.push(tmp.r * shade, tmp.g * shade, tmp.b * shade);
+            const shade = 1.5 + n * .34 + patch * .12; // dirt map darkens; compensate
+            col.push(Math.min(1.6, tmp.r * shade), Math.min(1.6, tmp.g * shade), Math.min(1.6, tmp.b * shade));
           }
           if (i > 0) for (let k = 0; k < offs.length - 1; k++) {
             const a = (i - 1) * offs.length + k;
@@ -320,17 +374,23 @@ export class RoadWorld {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         geo.setIndex(idx); geo.computeVertexNormals();
-        group.add(new THREE.Mesh(geo, this.matTerrain));
+        const tm = new THREE.Mesh(geo, this.matTerrain);
+        tm.receiveShadow = true; group.add(tm);
       }
     }
 
     // --- instanced prop collectors ---
     const inst = { barrier: [], rock: [], trunk: [], branch: [], canopy: [], pole: [], lampArm: [],
       chevL: [], chevR: [], cactus: [], parapet: [], tank: [], awning: [], crate: [], terrace: [],
-      robe: [], vest: [], head: [], turban: [], signPost: [] };
+      robe: [], vest: [], head: [], turban: [], signPost: [], barrel: [], tableTop: [], tableLeg: [],
+      fridge: [], tire: [], sack: [], chair: [], ac: [], dish: [], cornice: [], glow: [], parasol: [] };
     inst.building = this.facades.map(() => []);
-    inst.sign = this.shopMats.map(() => []);
+    // merged atlas quads (all shop signs = 1 draw call, all fronts = 1)
+    const signQuads = [], frontQuads = [];
+    const pushQuad = (list, cx, cy, cz, fx, fz, w, h, uv) =>
+      list.push({ cx, cy, cz, fx, fz, w, h, uv });
     const dummy = new THREE.Object3D();
     const pushInst = (list, p, ry, s = 1, sy = null, o = {}) =>
       list.push({ p, ry, sx: o.sx ?? s, sy: o.sy ?? sy ?? s, sz: o.sz ?? s, rx: o.rx || 0, rz: o.rz || 0, color: o.color });
@@ -359,11 +419,43 @@ export class RoadWorld {
           const base = new THREE.Vector3(r.pos.x + r.normal.x * off, r.pos.y, r.pos.z + r.normal.z * off);
           pushInst(inst.pole, base.clone().add(new THREE.Vector3(0, 3.4, 0)), r.ang, 1, 1);
           pushInst(inst.lampArm, base.clone().add(new THREE.Vector3(-r.normal.x * s * 1.1, 6.9, -r.normal.z * s * 1.1)), r.ang, 1);
+          pushInst(inst.glow, base.clone().add(new THREE.Vector3(-r.normal.x * s * 1.1, 6.82, -r.normal.z * s * 1.1)), 0, 1);
         }
       } else if (Math.round(d) % 60 < 6 && R() < .8) {
         const s = R() < .5 ? -1 : 1, off = s * (W / 2 + 5.5);
         const base = new THREE.Vector3(r.pos.x + r.normal.x * off, r.pos.y + this.terrainH(d, off, r.valley), r.pos.z + r.normal.z * off);
         pushInst(inst.pole, base.add(new THREE.Vector3(0, 3.1, 0)), r.ang, .92);
+      }
+    }
+    // overhead power/telecom wires sagging between poles (built-up areas)
+    if (town > .3 || marketMid > .25) {
+      const wirePos = [];
+      for (const sd of [-1, 1]) {
+        let prev = null;
+        for (let d = d0; d <= d1; d += 36) {
+          const r = this.pointAt(Math.min(d, this.length));
+          const off = sd * (W / 2 + 1.5);
+          const top = new THREE.Vector3(r.pos.x + r.normal.x * off, r.pos.y + 7.4, r.pos.z + r.normal.z * off);
+          pushInst(inst.pole, new THREE.Vector3(top.x, r.pos.y + 3.7, top.z), r.ang, 1.09);
+          if (prev) {
+            for (const dy of [0, -.55]) {
+              let last = null;
+              for (let k = 0; k <= 6; k++) {
+                const t = k / 6;
+                const sag = Math.sin(t * Math.PI) * .85;
+                const pt = prev.clone().lerp(top, t); pt.y += dy - sag;
+                if (last) wirePos.push(last.x, last.y, last.z, pt.x, pt.y, pt.z);
+                last = pt;
+              }
+            }
+          }
+          prev = top;
+        }
+      }
+      if (wirePos.length) {
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.Float32BufferAttribute(wirePos, 3));
+        group.add(new THREE.LineSegments(wg, this.matWire));
       }
     }
     // nature scatter — acacia: slender trunk, branches, flat umbrella canopy
@@ -416,96 +508,229 @@ export class RoadWorld {
       }
     }
 
-    // --- buildings: real footprints first (instanced), templates fill gaps ---
-    const osmBuildings = (this.road.buildings || []).filter(b => b.distM >= d0 && b.distM < d1);
-    const osmPois = (this.road.pois || []).filter(p => p.distM >= d0 && p.distM < d1);
+    // --- buildings & shops: market rows of designed shop units first,
+    // real footprints behind/around them, templates only where data is thin.
+    // v1.1 scattered plain boxes; v1.2 shopfronts are typed units (sign,
+    // glass interior, awning, trade props, people) shoulder to shoulder.
+    const osmBuildings = this.buildings.filter(b => b.distM >= d0 && b.distM < d1);
+    const osmPois = this.pois.filter(p => p.distM >= d0 && p.distM < d1);
     const placed = [];
-    const awningCols = [0xa33327, 0x14663c, 0x274b73, 0xe8b64c, 0x7a2d5e];
-    const crateCols = [0xc96a2c, 0x7d9b45, 0xa33327, 0xe8b64c];
+    const crateCols = [0xc96a2c, 0x7d9b45, 0xa33327, 0xe8b64c, 0x2e6b8a, 0xd96c2c];
     const addPersonInst = (x, y, z) => {
       const ry = R() * 6.28;
-      const robeC = [0xf2ead8, 0xe6dcc4, 0xd8cfb8, 0xcfc4ae][Math.floor(R() * 4)];
-      pushInst(inst.robe, new THREE.Vector3(x, y + .55, z), ry, 1, 1, { color: robeC });
-      pushInst(inst.vest, new THREE.Vector3(x, y + 1.22, z), ry, 1, 1,
-        { color: [0x4a3421, 0x2e3a4a, 0x5b2d1d, 0x33402e][Math.floor(R() * 4)] });
-      pushInst(inst.head, new THREE.Vector3(x, y + 1.66, z), ry, 1);
-      pushInst(inst.turban, new THREE.Vector3(x, y + 1.76, z), ry, 1, 1,
-        { rx: Math.PI / 2, color: R() < .25 ? 0xd94f3d : 0xf6f1e2 });
+      const robeC = [0xf2ead8, 0xe6dcc4, 0xd8cfb8, 0xcfc4ae, 0xece2cc, 0xd8c8a8][Math.floor(R() * 6)];
+      const sc = .94 + R() * .12;
+      pushInst(inst.robe, new THREE.Vector3(x, y + .55 * sc, z), ry, sc, sc, { color: robeC });
+      pushInst(inst.vest, new THREE.Vector3(x, y + 1.22 * sc, z), ry, sc, sc,
+        { color: [0x4a3421, 0x2e3a4a, 0x5b2d1d, 0x33402e, 0x6b4a1f][Math.floor(R() * 5)] });
+      pushInst(inst.head, new THREE.Vector3(x, y + 1.66 * sc, z), ry, sc);
+      pushInst(inst.turban, new THREE.Vector3(x, y + 1.76 * sc, z), ry, sc, sc,
+        { rx: Math.PI / 2, color: R() < .3 ? 0xd94f3d : 0xf6f1e2 });
     };
-    const addBuilding = (d, side, off, opts = {}) => {
+    const TYPE_W = [3, 1, 2, 1.2, 1, 1.5, 2, 2, 1.2, 1.2, 1, .8, .8, .8, .7, .5];
+    const pickType = () => {
+      let tot = 0; for (const w of TYPE_W) tot += w;
+      let x = R() * tot;
+      for (let i = 0; i < TYPE_W.length; i++) { x -= TYPE_W[i]; if (x <= 0) return i; }
+      return 0;
+    };
+    // point beside the road: dist d, side, lateral off, along-road shift a
+    const beside = (d, side, off, a = 0) => {
       const r = this.pointAt(d);
-      const w = opts.w || 8 + R() * 7, dep = opts.dep || 7 + R() * 5;
-      off = Math.max(off, W / 2 + dep / 2 + 2.4);
-      const floors = opts.floors || (1 + Math.floor(R() * (town > .5 ? 4.4 : 2.6)));
-      const h = floors * 3.1;
-      const gy = this.terrainH(d, side * off, r.valley);
-      const y = r.pos.y + Math.max(-2.4, Math.min(2.2, gy));
-      const px = r.pos.x + r.normal.x * side * off, pz = r.pos.z + r.normal.z * side * off;
-      const ry = r.ang + (side > 0 ? Math.PI / 2 : -Math.PI / 2) + (R() - .5) * .05;
+      return { r, x: r.pos.x + r.normal.x * side * off + r.fwd.x * a,
+               z: r.pos.z + r.normal.z * side * off + r.fwd.z * a };
+    };
+    const addProps = (d, side, faceOff, w, kind, y) => {
+      const at = (a, off, dy) => { const b = beside(d, side, off, a); return new THREE.Vector3(b.x, y + dy, b.z); };
+      const front = faceOff - 1.15;
+      const crate = (a, dy = .3, col) => pushInst(inst.crate, at(a, front + (R() - .5) * .5, dy),
+        R() * 6.28, .8, .62, { color: col ?? crateCols[Math.floor(R() * crateCols.length)] });
+      if (kind === 'crates') {
+        for (let i = 0; i < 5; i++) crate(-w / 2 + 1 + i * 1.05, .3 + (i % 2) * .58);
+        if (R() < .6) pushInst(inst.fridge, at(w / 2 - 1.1, front, .85), R() * .4, 1);
+        pushInst(inst.barrel, at(w / 2 - 2.2, front, .45), 0, 1, 1, { color: 0x2e6b8a });
+      } else if (kind === 'fridge') {
+        pushInst(inst.fridge, at(-w / 2 + 1.2, front, .85), 0, 1);
+        pushInst(inst.fridge, at(-w / 2 + 2.3, front, .85), .15, .92);
+        crate(w / 2 - 1.4); crate(w / 2 - 2.5, .3); crate(w / 2 - 1.9, .9);
+      } else if (kind === 'tables') {
+        for (const a of [-w / 4, w / 4]) {
+          pushInst(inst.tableTop, at(a, front - .4, .78), 0, 1);
+          pushInst(inst.tableLeg, at(a, front - .4, .39), 0, 1);
+          pushInst(inst.chair, at(a - 1.05, front - .4, .28), R() * 6.28, 1);
+          pushInst(inst.chair, at(a + 1.05, front - .4, .28), R() * 6.28, 1);
+          if (R() < .55) pushInst(inst.parasol, at(a, front - .4, 2.15), 0, 1, 1,
+            { color: [0xa33327, 0xe8b64c, 0x14663c][Math.floor(R() * 3)] });
+        }
+        crate(w / 2 - 1.2);
+      } else if (kind === 'tires') {
+        for (let i = 0; i < 3; i++)
+          pushInst(inst.tire, at(-w / 2 + 1.3, front, .34 + i * .52), 0, 1, 1, { rx: Math.PI / 2 });
+        for (let i = 0; i < 2; i++)
+          pushInst(inst.tire, at(-w / 2 + 2.9, front, .34 + i * .52), 0, .9, .9, { rx: Math.PI / 2 });
+        pushInst(inst.barrel, at(w / 2 - 1.3, front, .45), 0, 1, 1, { color: 0x8a5a17 });
+        pushInst(inst.barrel, at(w / 2 - 2.3, front, .45), 0, 1, 1, { color: 0x3d405b });
+        crate(w / 2 - 3.4);
+      } else if (kind === 'veg') {
+        for (let i = 0; i < 6; i++) crate(-w / 2 + 1 + i * (w - 2) / 5.4, .34,
+          [0x7d9b45, 0xd96c2c, 0xa33327, 0xe8b64c][i % 4]);
+        for (let i = 0; i < 3; i++) crate(-w / 2 + 1.6 + i * (w - 3) / 2.6, .95, 0x7d9b45);
+      } else if (kind === 'sacks') {
+        for (let i = 0; i < 5; i++)
+          pushInst(inst.sack, at(-w / 2 + 1.1 + i * 1.05, front, .3), R() * 6.28, .74, .66,
+            { color: [0xc9a86a, 0xe6dcc4, 0x7d9b45][i % 3] });
+        crate(w / 2 - 1.3); crate(w / 2 - 2.4);
+      } else if (kind === 'hanging') {
+        crate(-w / 2 + 1.2); crate(w / 2 - 1.2);
+        pushInst(inst.chair, at(0, front - .3, .28), R() * 6.28, 1);
+        pushInst(inst.sack, at(w / 4, front, .3), 0, .74, .66, { color: 0xc9a86a });
+      } else { // chairs
+        for (const a of [-w / 4, 0, w / 4]) pushInst(inst.chair, at(a, front - .3, .28), R() * 6.28, 1);
+        crate(w / 2 - 1.2);
+      }
+    };
+    const addShop = (d, side, opts = {}) => {
+      const r = this.pointAt(d);
+      const w = opts.w || 9 + R() * 3.5, dep = 7.6;
+      const faceOff = W / 2 + 2.35, off = faceOff + dep / 2;
+      const floors = opts.floors || (2 + Math.floor(R() * 3.2));
+      const h = floors * 3.05;
+      const y = r.pos.y + clamp(this.terrainH(d, side * off, r.valley), -1.2, 1.2);
+      const c = beside(d, side, off);
+      const ry = r.ang + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
       const fi = Math.floor(R() * this.facades.length);
-      // unit box scaled: width along road, depth toward road after ry rotation
-      pushInst(inst.building[fi], new THREE.Vector3(px, y + h / 2 - .4, pz), ry, 1, 1,
-        { sx: dep, sy: h + .8, sz: w });
-      pushInst(inst.parapet, new THREE.Vector3(px, y + h + .18, pz), ry, 1, 1,
-        { sx: dep + .35, sy: .42, sz: w + .35 });
-      if (R() < .55) pushInst(inst.tank,
-        new THREE.Vector3(px + (R() - .5) * 3, y + h + .95, pz + (R() - .5) * 3), 0, .85 + R() * .4);
-      const isShop = opts.shop || (town > .3 && R() < .6);
-      if (isShop) {
-        const fx = r.normal.x * -side, fz = r.normal.z * -side;
-        const faceOff = dep / 2;
-        if (opts.signMat) {
-          const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w * .95, 11), 1.6), opts.signMat);
-          sign.position.set(px + fx * (faceOff + .14), y + 3.5, pz + fz * (faceOff + .14));
-          sign.rotation.y = Math.atan2(fx, fz); group.add(sign);
-        } else {
-          const si = Math.floor(R() * this.shopMats.length);
-          pushInst(inst.sign[si],
-            new THREE.Vector3(px + fx * (faceOff + .14), y + 3.65, pz + fz * (faceOff + .14)),
-            Math.atan2(fx, fz), 1, 1, { sx: Math.min(w * .98, 11.5), sy: 1.95, sz: 1 });
-        }
-        pushInst(inst.awning,
-          new THREE.Vector3(px + fx * (faceOff + 1.05), y + 2.8, pz + fz * (faceOff + 1.05)),
-          Math.atan2(fx, fz), 1, 1,
-          { sx: Math.min(w * .92, 10), sy: .12, sz: 2.1, rx: .14, color: awningCols[Math.floor(R() * awningCols.length)] });
-        for (let i = 0; i < 3; i++) {
-          pushInst(inst.crate,
-            new THREE.Vector3(px + fx * (faceOff + 1.7) + (R() - .5) * 4.5, y + .28,
-              pz + fz * (faceOff + 1.7) + (R() - .5) * 4.5),
-            R() * 6.28, .75, .6, { color: crateCols[Math.floor(R() * crateCols.length)] });
-        }
-        if (R() < .85) addPersonInst(px + fx * (faceOff + 2.5), y, pz + fz * (faceOff + 2.5));
-        if (R() < .4) addPersonInst(px + fx * (faceOff + 3.1) + (R() - .5) * 3, y, pz + fz * (faceOff + 3.1) + (R() - .5) * 3);
+      // local x runs along the road, local z is lateral depth
+      pushInst(inst.building[fi], new THREE.Vector3(c.x, y + h / 2 - .4, c.z), ry, 1, 1,
+        { sx: w, sy: h + .8, sz: dep });
+      pushInst(inst.parapet, new THREE.Vector3(c.x, y + h + .2, c.z), ry, 1, 1,
+        { sx: w + .4, sy: .45, sz: dep + .4 });
+      const fx = -side * r.normal.x, fz = -side * r.normal.z;
+      const face = beside(d, side, faceOff - .07);
+      const ti = opts.typeIdx ?? pickType();
+      const type = T.SHOP_TYPES[ti];
+      pushQuad(frontQuads, face.x, y + 1.72, face.z, fx, fz, w * .97, 3.44, T.frontUV(ti));
+      if (opts.customName) {
+        const tex = T.shopSignTexture(THREE, 0, opts.customName);
+        const sign = new THREE.Mesh(new THREE.PlaneGeometry(w * .98, 1.62),
+          new THREE.MeshLambertMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: .45 }));
+        const sp = beside(d, side, faceOff - .16);
+        sign.position.set(sp.x, y + 4.32, sp.z);
+        sign.rotation.y = Math.atan2(fx, fz); group.add(sign);
+      } else {
+        const sp = beside(d, side, faceOff - .16);
+        pushQuad(signQuads, sp.x, y + 4.32, sp.z, fx, fz, w * .98, 1.62, T.signUV(ti, Math.floor(R() * 2)));
+      }
+      const aw = beside(d, side, faceOff - 1.05);
+      pushInst(inst.awning, new THREE.Vector3(aw.x, y + 3.62, aw.z), Math.atan2(fx, fz), 1, 1,
+        { sx: w * .95, sy: .13, sz: 2.3, rx: .17, color: type.awn });
+      const cor = beside(d, side, faceOff + .02);
+      pushInst(inst.cornice, new THREE.Vector3(cor.x, y + h - .12, cor.z), ry, 1, 1,
+        { sx: w + .3, sy: .38, sz: .55 });
+      if (R() < .7) {
+        const ac = beside(d, side, faceOff - .3, (R() - .5) * w * .55);
+        pushInst(inst.ac, new THREE.Vector3(ac.x, y + 5.6 + R() * 2.4, ac.z), Math.atan2(fx, fz), 1);
+      }
+      if (R() < .6) pushInst(inst.tank,
+        new THREE.Vector3(c.x + (R() - .5) * 3, y + h + 1.0, c.z + (R() - .5) * 3), 0, .9 + R() * .4);
+      if (R() < .55) pushInst(inst.dish,
+        new THREE.Vector3(c.x + (R() - .5) * 4, y + h + .75, c.z + (R() - .5) * 4), R() * 6.28, 1, 1, { rx: -.7 });
+      const gl = beside(d, side, faceOff - 1.25);
+      pushInst(inst.glow, new THREE.Vector3(gl.x, y + 3.3, gl.z), 0, .62);
+      addProps(d, side, faceOff, w, type.props, y);
+      const nPeople = opts.people ?? (1 + Math.floor(R() * 1.8));
+      for (let i = 0; i < nPeople; i++) {
+        const pp = beside(d, side, faceOff - 1.7 - R() * .9, (R() - .5) * w * .85);
+        addPersonInst(pp.x, y, pp.z);
       }
       placed.push({ d, side });
     };
-    // real footprints near the road, nearest first — this is the visible density
-    const cap = this.quality === 'low' ? 36 : this.quality === 'high' ? 90 : 56;
+    const addHouse = (d, side, off, opts = {}) => {
+      const r = this.pointAt(d);
+      const w = opts.w || 8 + R() * 7, dep = opts.dep || 7 + R() * 5;
+      off = Math.max(off, W / 2 + dep / 2 + 2.6);
+      const floors = opts.floors || (1 + Math.floor(R() * (town > .5 ? 4.4 : 2.6)));
+      const h = floors * 3.05;
+      const y = r.pos.y + (off > 35 ? clamp(this.terrainH(d, side * off, r.valley), -20, 8)
+        : clamp(this.terrainH(d, side * off, r.valley), -2.4, 2.4));
+      const c = beside(d, side, off);
+      const ry = r.ang + (side > 0 ? Math.PI / 2 : -Math.PI / 2) + (R() - .5) * .05;
+      const fi = Math.floor(R() * this.facades.length);
+      pushInst(inst.building[fi], new THREE.Vector3(c.x, y + h / 2 - 1.3, c.z), ry, 1, 1,
+        { sx: w, sy: h + 2.6, sz: dep });
+      pushInst(inst.parapet, new THREE.Vector3(c.x, y + h + .2, c.z), ry, 1, 1,
+        { sx: w + .4, sy: .45, sz: dep + .4 });
+      if (R() < .6) pushInst(inst.tank,
+        new THREE.Vector3(c.x + (R() - .5) * 3, y + h + 1.0, c.z + (R() - .5) * 3), 0, .85 + R() * .45);
+      if (R() < .5) pushInst(inst.dish,
+        new THREE.Vector3(c.x + (R() - .5) * 4, y + h + .75, c.z + (R() - .5) * 4), R() * 6.28, 1, 1, { rx: -.7 });
+      if (floors >= 2 && R() < .65) { // balcony slab on the road face
+        const bal = beside(d, side, off - dep / 2 - .45);
+        pushInst(inst.cornice, new THREE.Vector3(bal.x, y + 3.35, bal.z), ry, 1, 1,
+          { sx: w * .55, sy: .22, sz: 1.0 });
+      }
+      placed.push({ d, side });
+    };
+    // documented POIs first: they claim their frontage slot in the row
+    const poiSlots = [];
+    for (const p of osmPois.slice(0, 14)) {
+      const side = -(p.side || 1);
+      const type = (p.type || '').toLowerCase();
+      if (type.includes('fuel')) { this.addFuelStation(group, colliders, p.distM, side, p.name); poiSlots.push({ d: p.distM, side }); continue; }
+      if (!p.name) continue;
+      const typeId = T.SHOP_TYPE_BY_POI[type] || 'baqala';
+      const ti = T.SHOP_TYPES.findIndex(t => t.id === typeId);
+      addShop(p.distM, side, { typeIdx: Math.max(0, ti), customName: p.name, w: 10.5, people: 2 });
+      poiSlots.push({ d: p.distM, side });
+    }
+    // continuous market rows, both sides, shoulder to shoulder
+    if (marketMid > .18 || this.road.id === 'taizcity') {
+      for (const side of [-1, 1]) {
+        let d = d0 + 3 + R() * 5;
+        while (d < d1 - 5) {
+          const w = 8.5 + R() * 4;
+          const mf = this.marketFactor(d + w / 2);
+          const blocked = poiSlots.some(p => p.side === side && Math.abs(p.d - (d + w / 2)) < w / 2 + 4.5);
+          if (mf > .3 && !blocked && R() < .3 + mf * .68) {
+            addShop(d + w / 2, side, { w });
+            if (mf > .5 && R() < .6) // second row behind the frontage
+              addHouse(d + w / 2 + (R() - .5) * 6, side, W / 2 + 17 + R() * 9, { floors: 3 + Math.floor(R() * 3) });
+          }
+          d += w + .3 + R() * 1.6;
+        }
+      }
+    }
+    // real footprints: background density where rows don't already stand
+    const cap = this.quality === 'low' ? 30 : this.quality === 'high' ? 70 : 46;
     const nearBuildings = osmBuildings
-      .filter(b => (b._offM ?? 999) <= 72)
+      .filter(b => (b._offM ?? 999) <= 84 &&
+        !(this.marketFactor(b.distM) > .35 && (b._offM ?? 999) < 30))
       .sort((a, b) => (a._offM ?? 999) - (b._offM ?? 999))
       .slice(0, cap);
     for (const b of nearBuildings) {
-      const off = clamp(b._offM ?? (W / 2 + 12), W / 2 + 7.5, 72);
-      addBuilding(b.distM, -(b.side || 1), off, { floors: b.levels || undefined, shop: !!b.name });
-    }
-    for (const p of osmPois.slice(0, 10)) {
-      const type = (p.type || '').toLowerCase();
-      if (type.includes('fuel')) this.addFuelStation(group, colliders, p.distM, -(p.side || 1), p.name);
-      else if (type.includes('pharmacy')) addBuilding(p.distM, -(p.side || 1), W / 2 + 9.5, { shop: true, signMat: this.matPharm, floors: 2 });
-      else if (p.name) {
-        const mat = new THREE.MeshLambertMaterial({ map: T.shopSignTexture(THREE, 0, p.name) });
-        addBuilding(p.distM, -(p.side || 1), W / 2 + 9.5 + R() * 5, { shop: true, signMat: mat });
-      }
+      const off = clamp(b._offM ?? (W / 2 + 13), W / 2 + 8, 84);
+      if (b.name) addShop(b.distM, -(b.side || 1), { customName: b.name, floors: b.levels || undefined });
+      else addHouse(b.distM, -(b.side || 1), off, { floors: b.levels || undefined });
     }
     // template fill only where real footprints are thin but town is present
-    const templateCount = Math.max(0, Math.round(town * (this.quality === 'low' ? 8 : 13)) - nearBuildings.length * .22);
+    const templateCount = Math.max(0, Math.round(town * (this.quality === 'low' ? 7 : 11)) - nearBuildings.length * .2);
     for (let i = 0; i < templateCount; i++) {
       const d = d0 + 8 + R() * (d1 - d0 - 16);
       const side = R() < .5 ? -1 : 1;
+      if (this.marketFactor(d) > .3) continue;
       if (placed.some(p => Math.abs(p.d - d) < 13 && p.side === side)) continue;
-      addBuilding(d, side, W / 2 + 8 + R() * 10);
-      if (R() < .35) addBuilding(d + 13 + R() * 8, side, W / 2 + 15 + R() * 12);
+      if (town > .35 && R() < .55) addShop(d, side, {});
+      else addHouse(d, side, W / 2 + 8.5 + R() * 10);
+      if (R() < .35) addHouse(d + 14 + R() * 8, side, W / 2 + 16 + R() * 12);
+    }
+    // skyline: taller stone blocks behind the street wall in built-up areas
+    if (town > .42 || marketMid > .3) {
+      for (let d = d0 + 10; d < d1; d += 27) {
+        for (const side of [-1, 1]) {
+          if (R() > .72) continue;
+          addHouse(d + (R() - .5) * 12, side, 42 + R() * 46,
+            { w: 14 + R() * 11, dep: 12 + R() * 6, floors: 4 + Math.floor(R() * 5) });
+        }
+      }
     }
     // mosque occasionally in towns
     if (town > .45 && R() < .5) {
@@ -551,9 +776,9 @@ export class RoadWorld {
         new THREE.MeshLambertMaterial({ color: 0xe8b64c }));
       bump.position.set(r.pos.x, r.pos.y + .08, r.pos.z); bump.rotation.y = r.ang; group.add(bump);
     }
-    // parked vehicles + people near town
-    if (town > .25) {
-      const n = Math.round(town * 3);
+    // parked vehicles + people near town; markets get a real crowd
+    if (town > .25 || marketMid > .25) {
+      const n = Math.round(town * 3 + marketMid * 5);
       for (let i = 0; i < n; i++) {
         const d = d0 + R() * (d1 - d0), side = R() < .5 ? -1 : 1, r = this.pointAt(d);
         const off = side * (W / 2 + 3.4);
@@ -563,10 +788,10 @@ export class RoadWorld {
         v.rotation.y = r.ang + Math.PI + (side > 0 ? Math.PI : 0) + (R() - .5) * .08;
         group.add(v);
       }
-      for (let i = 0; i < Math.round(town * 6); i++) {
+      for (let i = 0; i < Math.round(town * 6 + marketMid * 10); i++) {
         const d = d0 + R() * (d1 - d0), side = R() < .5 ? -1 : 1, r = this.pointAt(d);
-        const off = side * (W / 2 + 2.9 + R() * 3);
-        if (i < 2) this.addPerson(group, ci, r.pos.x + r.normal.x * off, r.pos.y, r.pos.z + r.normal.z * off, R, d, side);
+        const off = side * (W / 2 + (marketMid > .3 ? 1.6 + R() * 2.6 : 2.9 + R() * 3));
+        if (i < 3) this.addPerson(group, ci, r.pos.x + r.normal.x * off, r.pos.y, r.pos.z + r.normal.z * off, R, d, side);
         else addPersonInst(r.pos.x + r.normal.x * off, r.pos.y, r.pos.z + r.normal.z * off);
       }
     }
@@ -592,7 +817,7 @@ export class RoadWorld {
     mkInst(inst.rock, new THREE.DodecahedronGeometry(1, 0), this.matRock);
     mkInst(inst.trunk, new THREE.CylinderGeometry(.11, .2, 3.0, 7), this.matTrunk);
     mkInst(inst.branch, new THREE.CylinderGeometry(.045, .08, 1.7, 6), this.matTrunk);
-    mkInst(inst.canopy, new THREE.SphereGeometry(1.55, 9, 6), this.matCanopy);
+    mkInst(inst.canopy, new THREE.SphereGeometry(1.55, 7, 4), this.matCanopy);
     mkInst(inst.pole, new THREE.CylinderGeometry(.09, .12, 6.8, 8), this.matPole);
     mkInst(inst.lampArm, new THREE.BoxGeometry(.5, .14, 1.1), this.matLampHead);
     mkInst(inst.chevL, new THREE.PlaneGeometry(2.2, 1.1), this.matChevL);
@@ -604,17 +829,58 @@ export class RoadWorld {
     mkInst(inst.parapet, unitBox, this.roofMat);
     mkInst(inst.tank, new THREE.CylinderGeometry(.8, .8, 1.2, 9),
       new THREE.MeshLambertMaterial({ color: 0x22262c }));
-    inst.sign.forEach((list, i) => mkInst(list, new THREE.PlaneGeometry(1, 1), this.shopMats[i]));
+    const white = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    mkInst(inst.barrel, new THREE.CylinderGeometry(.32, .32, .92, 9), white);
+    mkInst(inst.tableTop, new THREE.CylinderGeometry(.62, .62, .07, 10),
+      new THREE.MeshLambertMaterial({ color: 0x8a5a2b }));
+    mkInst(inst.tableLeg, new THREE.CylinderGeometry(.05, .07, .78, 8), this.matPole);
+    mkInst(inst.fridge, new THREE.BoxGeometry(.85, 1.7, .7),
+      new THREE.MeshLambertMaterial({ color: 0xe8ecee, emissive: 0x9fb6c4, emissiveIntensity: .18 }));
+    mkInst(inst.tire, new THREE.TorusGeometry(.34, .17, 7, 13),
+      new THREE.MeshLambertMaterial({ color: 0x1a1d21 }));
+    mkInst(inst.sack, new THREE.SphereGeometry(.46, 8, 6), white);
+    mkInst(inst.chair, new THREE.BoxGeometry(.46, .56, .46),
+      new THREE.MeshLambertMaterial({ color: 0x7a4a21 }));
+    mkInst(inst.ac, new THREE.BoxGeometry(.95, .68, .34),
+      new THREE.MeshLambertMaterial({ color: 0xcfd4d8 }));
+    mkInst(inst.dish, new THREE.ConeGeometry(.62, .34, 10, 1, true),
+      new THREE.MeshLambertMaterial({ color: 0xd8dde2, side: THREE.DoubleSide }));
+    mkInst(inst.cornice, unitBox, this.matWhite);
+    mkInst(inst.parasol, new THREE.ConeGeometry(1.35, .5, 9), white);
+    mkInst(inst.glow, new THREE.SphereGeometry(.5, 8, 6), this.matGlow);
+    // merged sign/front quads from the atlases (2 draw calls per chunk)
+    const mkQuads = (quads, mat) => {
+      if (!quads.length) return;
+      const pos = [], uv = [], idx = [];
+      quads.forEach((q, i) => {
+        const rx = q.fz, rz = -q.fx; // plane local +x after facing rotation
+        const hw = q.w / 2, hh = q.h / 2;
+        pos.push(
+          q.cx - rx * hw, q.cy - hh, q.cz - rz * hw,
+          q.cx + rx * hw, q.cy - hh, q.cz + rz * hw,
+          q.cx + rx * hw, q.cy + hh, q.cz + rz * hw,
+          q.cx - rx * hw, q.cy + hh, q.cz - rz * hw);
+        uv.push(q.uv[0], q.uv[1], q.uv[2], q.uv[1], q.uv[2], q.uv[3], q.uv[0], q.uv[3]);
+        const a = i * 4; idx.push(a, a + 1, a + 2, a, a + 2, a + 3);
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx); geo.computeVertexNormals();
+      group.add(new THREE.Mesh(geo, mat));
+    };
+    mkQuads(signQuads, this.matSignAtlas);
+    mkQuads(frontQuads, this.matFrontAtlas);
     mkInst(inst.awning, unitBox, new THREE.MeshLambertMaterial({ color: 0xffffff }));
     mkInst(inst.crate, unitBox, new THREE.MeshLambertMaterial({ color: 0xffffff }));
     mkInst(inst.terrace, unitBox, new THREE.MeshLambertMaterial({ color: 0xffffff }));
-    mkInst(inst.robe, new THREE.CylinderGeometry(.17, .27, 1.05, 9),
+    mkInst(inst.robe, new THREE.CylinderGeometry(.17, .27, 1.05, 6),
       new THREE.MeshLambertMaterial({ color: 0xffffff }));
     mkInst(inst.vest, new THREE.BoxGeometry(.42, .5, .3),
       new THREE.MeshLambertMaterial({ color: 0xffffff }));
-    mkInst(inst.head, new THREE.SphereGeometry(.145, 10, 8),
+    mkInst(inst.head, new THREE.SphereGeometry(.145, 7, 5),
       new THREE.MeshLambertMaterial({ color: 0xa9744a }));
-    mkInst(inst.turban, new THREE.TorusGeometry(.145, .06, 7, 14),
+    mkInst(inst.turban, new THREE.TorusGeometry(.145, .06, 4, 8),
       new THREE.MeshLambertMaterial({ color: 0xffffff }));
 
     // barrier colliders (sparse: every ~24 m on valley side)

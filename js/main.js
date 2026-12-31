@@ -16,7 +16,7 @@ const prefs = Object.assign({ road: 'hayjat', veh: 0, color: 0, cargo: true, tim
 const persist = () => { save.prefs = prefs; localStorage.setItem('yemenRoadsSave', JSON.stringify(save)); };
 
 // ---------- renderer / scene ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: prefs.quality === 'high', powerPreference: 'high-performance' });
 renderer.domElement.className = 'webgl';
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -24,7 +24,7 @@ renderer.toneMappingExposure = 1.08;
 $('game').appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9fc7e8);
-scene.fog = new THREE.Fog(0xa8c8e0, 220, 1600);
+scene.fog = new THREE.Fog(0xa8c8e0, 170, 980);
 const camera = new THREE.PerspectiveCamera(62, 1, .1, 4200);
 const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x8a7355, .95); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff2d8, 2.2); scene.add(sun); scene.add(sun.target);
@@ -46,10 +46,10 @@ scene.add(ring);
 const clouds = new THREE.Group();
 {
   const ct = cloudTexture(THREE);
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 7; i++) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: ct, transparent: true, opacity: .75, depthWrite: false }));
     sp.position.set((Math.random() - .5) * 3200, 330 + Math.random() * 220, (Math.random() - .5) * 3200);
-    sp.scale.set(520 + Math.random() * 480, 150 + Math.random() * 110, 1);
+    sp.scale.set(430 + Math.random() * 360, 125 + Math.random() * 85, 1);
     clouds.add(sp);
   }
 }
@@ -64,15 +64,17 @@ rain.visible = false; scene.add(rain);
 function resize() {
   const w = innerWidth, h = innerHeight;
   const q = prefs.quality;
-  const pr = q === 'high' ? Math.min(devicePixelRatio, 1.75) : q === 'low' ? 1 : Math.min(devicePixelRatio, 1.25);
+  const pr = q === 'high' ? Math.min(devicePixelRatio, 1.75) : q === 'low' ? 1 : Math.min(devicePixelRatio, 1.15);
   renderer.setPixelRatio(pr); renderer.setSize(w, h);
   camera.aspect = w / h; camera.updateProjectionMatrix();
-  renderer.shadowMap.enabled = q === 'high';
+  renderer.shadowMap.enabled = q !== 'low'; // med shadows: Helio G99 class handles 1024
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  sun.castShadow = q === 'high';
+  sun.castShadow = q !== 'low';
   if (sun.castShadow) {
-    sun.shadow.mapSize.set(1024, 1024);
-    Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 1, far: 420 });
+    const sz = q === 'high' ? 2048 : 1024;
+    sun.shadow.mapSize.set(sz, sz);
+    Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 460 });
+    sun.shadow.bias = -0.0006;
   }
 }
 addEventListener('resize', resize);
@@ -178,8 +180,10 @@ let camMode = 0; // 0 chase, 1 driver
 let traffic = [];
 let weatherNow = 'clear', weatherTimer = 0;
 let fallTimer = 0, lastSpeed = 0, bumpCooldown = 0, saveTimer = 0;
+let fuel = 82, fuelWarned = false, steerAngleNow = 0;
 const keys = {};
 const camPos = new THREE.Vector3(0, 4, 12), camLook = new THREE.Vector3();
+const look = { yaw: 0, pitch: 0, tYaw: 0, tPitch: 0, dragging: false, releasedAt: 0 };
 
 const TIMES = { dawn: 'الفجر', day: 'النهار', sunset: 'الغروب', night: 'الليل' };
 const WEATHERS = { variable: 'متغير', clear: 'صافٍ', cloudy: 'غائم', fog: 'ضباب', rain: 'مطر' };
@@ -193,7 +197,7 @@ function applySky() {
     sunset: { sky: 0xf0a56b, fog: 0xe0a37c, sun: 0xff8f4d, sunI: 1.6, hemi: .6, elev: .13, az: -1.25 },
     night:  { sky: 0x0d1626, fog: 0x101c2e, sun: 0xaac4e8, sunI: .32, hemi: .3, elev: .7, az: 2.4 },
   }[t];
-  let fogNear = 190, fogFar = 1150, cloudOp = .7, rainOn = false, sunI = conf.sunI, hemiI = conf.hemi;
+  let fogNear = 170, fogFar = 980, cloudOp = .7, rainOn = false, sunI = conf.sunI, hemiI = conf.hemi;
   if (weatherNow === 'cloudy') { fogFar = 1100; cloudOp = .95; sunI *= .55; hemiI *= .85; }
   if (weatherNow === 'fog') { fogNear = 25; fogFar = 330; cloudOp = .9; sunI *= .4; }
   if (weatherNow === 'rain') { fogNear = 90; fogFar = 750; cloudOp = .97; sunI *= .45; hemiI *= .8; rainOn = true; }
@@ -204,7 +208,14 @@ function applySky() {
   clouds.children.forEach(c => c.material.opacity = cloudOp * (t === 'night' ? .35 : 1));
   rain.visible = rainOn;
   headlight.intensity = (t === 'night' || weatherNow === 'rain' || weatherNow === 'fog') ? 260 : 0;
-  if (world) world.matLampHead.emissiveIntensity = t === 'night' || t === 'dawn' || t === 'sunset' ? 1.6 : 0;
+  if (world) {
+    const dark = t === 'night' ? 1 : (t === 'dawn' || t === 'sunset') ? .5 : 0;
+    world.matLampHead.emissiveIntensity = dark * 1.8;
+    for (const f of world.facades) f.emissiveIntensity = .05 + dark * .8; // qamariya glow
+    world.matSignAtlas.emissiveIntensity = .38 + dark * .65;
+    world.matFrontAtlas.emissiveIntensity = .3 + dark * .6;
+    world.matGlow.opacity = dark * .8; world.matGlow.visible = dark > 0;
+  }
   return conf;
 }
 let skyConf = null;
@@ -226,7 +237,7 @@ function setupPhysics() {
   phys.timestep = 1 / 60;
 }
 
-function loadRoad(roadId, startD = null) {
+function loadRoad(roadId, startD = null, dataScale = false) {
   const road = DATA.roads.find(r => r.id === roadId) || DATA.roads[0];
   prefs.road = road.id;
   if (world) world.dispose();
@@ -234,7 +245,8 @@ function loadRoad(roadId, startD = null) {
   setupPhysics();
   world = new RoadWorld(THREE, RAPIER, scene, phys, road, prefs.quality);
   checkpointD = 0; damage = 0; raceTime = 0; finished = false;
-  playerD = startD ?? Math.min(save.progress[road.id] || 0, Math.max(0, world.length - 400));
+  playerD = startD === null ? Math.min(save.progress[road.id] || 0, Math.max(0, world.length - 400))
+    : clamp(dataScale ? startD * world.dScale : startD, 0, Math.max(0, world.length - 60));
   if (playerD > 60) checkpointD = [...world.checkpoints].filter(c => c <= playerD).pop() || 0;
   spawnVehicle(playerD);
   buildTraffic();
@@ -246,14 +258,15 @@ function loadRoad(roadId, startD = null) {
   persist();
 }
 
-function spawnVehicle(d) {
+function spawnVehicle(d, lateral = null) {
+  d = clamp(d, 25, Math.max(25, world.length - 40)); // never on the trimesh seam at d=0
   if (vehicleMesh) scene.remove(vehicleMesh);
   if (body) { phys.removeRigidBody(body); body = null; }
   vehSpec = VEHICLES[prefs.veh];
   vehicleMesh = buildVehicle(THREE, vehSpec, COLORS[prefs.color], prefs.cargo, true);
   scene.add(vehicleMesh);
   const dims = vehicleMesh.userData.dims;
-  const start = world.pointAt(d, -world.width / 4);
+  const start = world.pointAt(d, lateral ?? -world.width / 4);
   const rbDesc = RAPIER.RigidBodyDesc.dynamic()
     .setTranslation(start.pos.x, start.pos.y + dims.wheelR + .55, start.pos.z)
     .setRotation({ x: 0, y: Math.sin((start.ang + Math.PI) / 2), z: 0, w: Math.cos((start.ang + Math.PI) / 2) })
@@ -265,9 +278,12 @@ function spawnVehicle(d) {
     .setFriction(.4).setRestitution(.08).setDensity(1);
   phys.createCollider(colDesc, body);
   playerD = d; lastSpeed = 0; fallTimer = 0;
+  attachCockpit();
   syncMesh();
   const back = start.fwd.clone().multiplyScalar(-9.5);
   camPos.set(start.pos.x + back.x, start.pos.y + 3.1, start.pos.z + back.z);
+  camLook.copy(start.pos).addScaledVector(start.fwd, 7.5); camLook.y += 1.05;
+  look.yaw = look.pitch = look.tYaw = look.tPitch = 0;
 }
 
 function syncMesh() {
@@ -281,7 +297,7 @@ function syncMesh() {
 function buildTraffic() {
   for (const t of traffic) scene.remove(t.mesh);
   traffic = [];
-  const density = { dhamar: 15, turbah: 12, taizcity: 13, hayjat: 7, thirah: 7, sabr: 8 }[world.road.id] || 9;
+  const density = { dhamar: 15, turbah: 12, taizcity: 13, hayjat: 7, thirah: 7, sabr: 8, mansoura: 10, souqsabt: 10 }[world.road.id] || 9;
   const kinds = [0, 0, 2, 3, 4, 5, 6, 1, 7];
   for (let i = 0; i < density; i++) {
     const spec = VEHICLES[kinds[i % kinds.length]];
@@ -289,7 +305,7 @@ function buildTraffic() {
     scene.add(mesh);
     traffic.push({
       mesh, spec, dir: i % 2 ? 1 : -1,
-      d: playerD + (i % 2 ? 1 : -1) * (150 + i * 95 + Math.random() * 70),
+      d: playerD + (i % 2 ? 1 : -1) * (190 + i * 95 + Math.random() * 70),
       speed: 7 + Math.random() * 7, baseSpeed: 7 + Math.random() * 7,
       yieldOff: 0, yieldTimer: 0, honkCool: 0,
     });
@@ -384,6 +400,8 @@ function stepVehicle(dt) {
   if (prefs.control === 'tilt') steerIn = tiltSteer;
   steer = lerp(steer, clamp(steerIn, -1, 1) * prefs.sens / 100, dt * 7);
   throttle = (keys.ArrowUp || keys.KeyW || touch.gas) ? 1 : 0;
+  if (fuel <= 0) { throttle = 0; if (!fuelWarned) { fuelWarned = true; showMsg('خلص الوقود! ارجع لمحطة حفظ'); } }
+  fuel = Math.max(0, fuel - dt * (throttle * .5 + Math.abs(speedF) * .006));
   brakeIn = (keys.ArrowDown || keys.KeyS || touch.brake) ? 1 : 0;
   handbrake = !!keys.Space;
 
@@ -408,7 +426,7 @@ function stepVehicle(dt) {
   $('btnAuto').style.color = autoBrakeAmt > .05 ? '#e05252' : '';
 
   const maxSteer = .62 / (1 + speedKmh / 55); // steering lightens with speed
-  const steerAngle = steer * maxSteer;
+  const steerAngle = steer * maxSteer; steerAngleNow = steerAngle;
   const wheelPos = dims.track === 0
     ? [[0, -dims.base], [0, dims.base]]
     : [[-dims.track, -dims.base], [dims.track, -dims.base], [-dims.track, dims.base], [dims.track, dims.base]];
@@ -487,7 +505,7 @@ function stepVehicle(dt) {
   // checkpoints
   for (const cp of world.checkpoints) {
     if (Math.abs(playerD - cp) < 26 && checkpointD < cp) {
-      checkpointD = cp; damage = 0; AudioSys.chime();
+      checkpointD = cp; damage = 0; fuel = 100; fuelWarned = false; AudioSys.chime();
       showMsg('نقطة حفظ — تم إصلاح السيارة');
       save.progress[world.road.id] = cp; persist();
     }
@@ -508,7 +526,7 @@ function stepVehicle(dt) {
     if (fallTimer > .4 && fallTimer < .5) showMsg('سقوط!');
     if (fallTimer > 1.5) {
       damage = 100;
-      const back = world.checkpoints.length ? checkpointD : 0;
+      const back = finished ? Math.max(0, world.length - 340) : world.checkpoints.length ? checkpointD : 0;
       spawnVehicle(back); playerD = back;
       damage = world.checkpoints.length ? 0 : 0;
       showMsg(world.checkpoints.length ? 'رجعت لآخر محطة حفظ' : 'ابدأ النزلة من فوق');
@@ -709,17 +727,19 @@ function setMode(m) {
   $('hud').classList.toggle('hidden', m !== 'drive');
   if (m === 'menu') {
     document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden'));
+    applyCamVisibility();
     AudioSys.engine(0, 0, 0, false);
   } else {
     document.querySelectorAll('.panel').forEach(p => p.classList.add('hidden'));
-    applyControlVisibility();
+    applyControlVisibility(); applyCamVisibility();
     showMsg(world.road.nameAr + ' — يلا نسوق');
   }
 }
 $('startBtn').onclick = () => { AudioSys.init(); if (prefs.radio >= 0) AudioSys.radio(prefs.radio); setMode('drive'); };
 $('btnPause').onclick = () => setMode('menu');
 $('btnHorn').addEventListener('pointerdown', e => { e.preventDefault(); honk(); });
-$('btnCam').onclick = () => { camMode = (camMode + 1) % 2; showMsg(camMode ? 'كاميرا السائق' : 'كاميرا خلفية'); };
+$('btnCam').onclick = () => { camMode = (camMode + 1) % 2; applyCamVisibility();
+  showMsg(camMode ? 'منظور السواقة — اسحب الشاشة لتنظر حولك' : 'كاميرا خلفية — اسحب الشاشة لتدويرها'); };
 $('btnAuto').onclick = () => { prefs.autoBrake = !prefs.autoBrake; persist(); refreshPanels(); showMsg('البريك التلقائي ' + (prefs.autoBrake ? 'مفعّل' : 'موقف')); };
 
 
@@ -735,29 +755,49 @@ const TAIZ_HOODS = ['التحرير', 'جمال عبد الناصر', 'وادي 
   'البعرارة', 'الجحملية', 'ثعبات', 'كلابة', 'الحوبان', 'قلعة القاهرة', 'جبل صبر والعروس'];
 const KIND_AR = { district: 'مديرية', market: 'سوق', neighborhood: 'حي', town: 'بلدة', landmark: 'معلم', village: 'قرية' };
 
+// Centre entry points: spawn in the heart of the market/main street
+// (middle of the road, shops both sides), not at the route edge.
+const CENTRES = [
+  { match: 'التربة — المركز', roadId: 'turbah', distM: 75580, label: 'قلب سوق التربة — الشارع الرئيسي' },
+  { match: 'المنصورة — المركز', roadId: 'mansoura', distM: 12350, label: 'قلب سوق المنصورة' },
+  { match: 'سوق السبت — المركز', roadId: 'souqsabt', distM: 8030, label: 'قلب سوق السبت' },
+  { match: 'الصافية', roadId: 'turbah', distM: 52008, label: 'قلب سوق الصافية' },
+  { match: 'السمسرة', roadId: 'turbah', distM: 55856, label: 'قلب سوق السمسرة' },
+  { match: 'النشمة', roadId: 'turbah', distM: 34644, label: 'مركز النشمة' },
+  { match: 'تعز — المركز', roadId: 'taizcity', distM: 1487, label: 'شارع التحرير — قلب تعز' },
+];
 function allSpawnPoints() {
   const pts = [];
   for (const r of DATA.roads) {
     pts.push({ nameAr: 'بداية ' + r.nameAr, kind: 'town', roadId: r.id, distM: 0, roadName: r.nameAr, ready: true });
     for (const sp of (r.spawnPoints || [])) {
-      pts.push({ ...sp, roadId: r.id, roadName: r.nameAr, ready: (sp.offM ?? 0) <= 500 });
+      const centre = CENTRES.find(c => sp.nameAr.includes(c.match));
+      pts.push({ ...sp, roadId: centre?.roadId || r.id,
+        distM: centre?.distM ?? sp.distM, centreLabel: centre?.label,
+        lateral: (centre || sp.kind === 'market' || sp.kind === 'neighborhood') ? 0 : null,
+        roadName: r.nameAr, ready: (sp.offM ?? 0) <= 500 });
     }
   }
   for (const reg of (DATA.regions || [])) {
-    if (reg.roadId && reg.distM !== undefined) {
+    if (reg.roadId && reg.spawn) {
       const r = DATA.roads.find(x => x.id === reg.roadId);
-      pts.push({ nameAr: reg.nameAr, kind: 'district', roadId: reg.roadId, distM: reg.distM,
-        roadName: r?.nameAr || '', ready: reg.status === 'ready' });
+      pts.push({ nameAr: 'مديرية ' + reg.nameAr, kind: 'district', roadId: reg.roadId,
+        distM: reg.spawn.distM, roadName: r?.nameAr || '', ready: reg.status === 'ready',
+        centreLabel: 'عبر ' + reg.spawn.spawnNameAr });
     }
   }
   return pts;
 }
-function fastTravel(roadId, distM, name) {
+function fastTravel(roadId, distM, name, lateral = null) {
   AudioSys.init();
-  loadRoad(roadId, clamp(distM, 0, 1e9));
+  loadRoad(roadId, clamp(distM, 0, 1e9), true);
+  if (lateral !== null) spawnVehicle(playerD, lateral);
   raceTime = 0; damage = 0;
+  // spawning in a centre near the route end is not a race finish
+  if (playerD > world.length - 1200) finished = true;
+  $('hudRoad').textContent = name;
   setMode('drive');
-  showMsg('وصلت ' + name + ' — سوق من هنا');
+  showMsg('أنت في ' + name + ' — سوق من هنا');
 }
 function renderRegions(filter = '') {
   const wrap = $('regionList'); wrap.innerHTML = '';
@@ -775,8 +815,8 @@ function renderRegions(filter = '') {
       const b = document.createElement('button');
       b.className = 'card';
       if (it.ready && it.roadId) {
-        b.innerHTML = `<h3>${it.name}</h3><p>${it.sub || ''}</p><p style="color:var(--acc);font-weight:800">جاهزة — روح مباشرة ←</p>`;
-        b.onclick = () => fastTravel(it.roadId, it.distM || 0, it.name);
+        b.innerHTML = `<h3>${it.name}</h3><p>${it.sub || ''}</p><p style="color:var(--acc);font-weight:800">نقطة المركز — روح مباشرة ←</p>`;
+        b.onclick = () => fastTravel(it.roadId, it.distM || 0, it.name, it.lateral ?? null);
       } else {
         b.innerHTML = `<h3>${it.name}</h3><p>${it.sub || ''}</p><p style="color:var(--mut)">قيد البناء في حزمة لاحقة</p>`;
         b.style.opacity = '.62';
@@ -785,31 +825,32 @@ function renderRegions(filter = '') {
       grid.appendChild(b);
     }
   };
-  const byName = new Map();
-  for (const p of pts) if (!byName.has(p.nameAr) || p.ready) byName.set(p.nameAr, p);
   const findPt = name => {
     for (const p of pts) if (norm(p.nameAr).includes(norm(name)) || norm(name).includes(norm(p.nameAr))) return p;
     return null;
   };
-  section('نقاط جاهزة للقيادة الآن', pts.filter(p => p.ready).map(p => ({
-    name: p.nameAr, ready: true, roadId: p.roadId, distM: p.distM,
-    sub: (KIND_AR[p.kind] || '') + ' · على ' + p.roadName + (p.distM ? ' · كم ' + (p.distM / 1000).toFixed(1) : ''),
-  })));
-  section('أسواق ومناطق الشمايتين', SHAMAYATAYN.map(name => {
+  const item = (name, sub) => {
     const p = findPt(name.replace(' المركز', ''));
-    return { name, ready: !!p?.ready, roadId: p?.roadId, distM: p?.distM,
-      sub: name.includes('سوق') || ['التربة المركز', 'المنصورة', 'السمسرة', 'الصافية'].includes(name) ? 'سوق تجاري' : 'منطقة بالشمايتين' };
-  }));
-  section('أحياء ومعالم مدينة تعز', TAIZ_HOODS.map(name => {
-    const p = findPt(name.split(' و')[0]);
-    return { name, ready: !!p?.ready, roadId: p?.roadId, distM: p?.distM, sub: 'مدينة تعز' };
-  }));
-  section('مديريات محافظة تعز (23)', TAIZ_DISTRICTS.map(name => {
-    const p = findPt(name);
+    return { name, ready: !!p?.ready, roadId: p?.roadId, distM: p?.distM, lateral: p?.lateral,
+      sub: p?.centreLabel || sub };
+  };
+  // hierarchy: governorate -> district/area -> its markets & neighbourhoods
+  section('تعز ← الشمايتين وأسواقها', SHAMAYATAYN.map(name =>
+    item(name, ['التربة المركز', 'المنصورة', 'السمسرة', 'الصافية', 'سوق السبت'].includes(name)
+      ? 'سوق تجاري بالشمايتين' : 'منطقة بالشمايتين')));
+  section('تعز ← أحياء ومعالم المدينة', TAIZ_HOODS.map(name => item(name.split(' و')[0], 'مدينة تعز')));
+  section('تعز ← مديريات المحافظة (23)', TAIZ_DISTRICTS.map(name => {
+    const p = findPt('مديرية ' + name);
     const reg = (DATA.regions || []).find(r => norm(r.nameAr) === norm(name));
-    return { name, ready: !!p?.ready, roadId: p?.roadId, distM: p?.distM,
-      sub: reg?.lon ? 'مركز موثق في OSM' : 'مديرية بمحافظة تعز' };
+    return { name, ready: !!p?.ready, roadId: p?.roadId, distM: p?.distM, lateral: p?.lateral,
+      sub: p?.centreLabel || (reg?.centre ? 'مركز موثق في OSM' : 'مديرية بمحافظة تعز') };
   }));
+  const used = new Set([...SHAMAYATAYN, ...TAIZ_HOODS].map(n => norm(n.split(' و')[0].replace(' المركز', ''))));
+  section('نقاط وطرق أخرى جاهزة', pts.filter(p => p.ready &&
+    ![...used].some(u => norm(p.nameAr).includes(u))).map(p => ({
+    name: p.nameAr, ready: true, roadId: p.roadId, distM: p.distM, lateral: p.lateral,
+    sub: p.centreLabel || ((KIND_AR[p.kind] || '') + ' · على ' + p.roadName),
+  })));
   if (!wrap.children.length) wrap.innerHTML = '<p class="note">ما لقينا منطقة بهذا الاسم.</p>';
 }
 $('regionSearch').addEventListener('input', e => renderRegions(e.target.value.trim()));
@@ -861,7 +902,230 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys[e.code] = false);
 
+
+// ---------- interior cockpit: wheel, live cluster, real mirrors ----------
+let cockpit = null, mirrorTick = 0;
+const EYE = { moto: [-.0, 1.42, .12], pickup: [-.42, 1.52, -.28], sedan: [-.4, 1.22, -.05],
+  suv: [-.43, 1.58, -.3], van: [-.44, 1.72, -1.72], bus: [-.55, 2.42, -3.35], truck: [-.52, 2.35, -2.85] };
+function attachCockpit() {
+  cockpit = buildCockpit(vehSpec, vehicleMesh.userData.dims, COLORS[prefs.color]);
+  vehicleMesh.add(cockpit.group);
+  applyCamVisibility();
+}
+function applyCamVisibility() {
+  if (!vehicleMesh || !cockpit) return;
+  const interior = camMode === 1 && mode === 'drive';
+  for (const c of vehicleMesh.children) c.visible = interior ? c === cockpit.group : c !== cockpit.group;
+}
+function buildCockpit(spec, dims, color) {
+  const g = new THREE.Group();
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x23272e, roughness: .82, metalness: .08 });
+  const plastic2 = new THREE.MeshStandardMaterial({ color: 0x31363f, roughness: .75, metalness: .1 });
+  const trim = new THREE.MeshStandardMaterial({ color: 0x6b4a26, roughness: .55, metalness: .15 });
+  const seatM = new THREE.MeshStandardMaterial({ color: 0x4a3a30, roughness: .95 });
+  const bodyM = new THREE.MeshStandardMaterial({ color, roughness: .38, metalness: .45 });
+  const box = (w, h, d, x, y, z, mat = plastic, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m;
+  };
+  const eye = EYE[spec.kind] || EYE.pickup;
+  const dashZ = eye[2] - .98, dashY = eye[1] - .38;
+  const clusterCnv = document.createElement('canvas'); clusterCnv.width = 512; clusterCnv.height = 288;
+  const clusterTex = new THREE.CanvasTexture(clusterCnv); clusterTex.colorSpace = THREE.SRGBColorSpace;
+  const mirrors = [];
+  const mkMirror = (w, h, x, y, z, ry, back, side) => {
+    box(w + .045, h + .045, .035, x, y, z, plastic, 0, ry);
+    const rt = new THREE.WebGLRenderTarget(256, 128);
+    rt.texture.wrapS = THREE.RepeatWrapping; rt.texture.repeat.x = -1; // mirror flip
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
+      new THREE.MeshBasicMaterial({ map: rt.texture, toneMapped: false }));
+    plane.position.set(x + Math.sin(ry) * .021, y, z + Math.cos(ry) * .021);
+    plane.rotation.y = ry; g.add(plane);
+    mirrors.push({ rt, cam: new THREE.PerspectiveCamera(58, 2, .1, 900), back, side });
+    return plane;
+  };
+  let wheelSpin = null, wipers = [], ornament = null;
+  if (spec.kind === 'moto') {
+    box(.5, .3, .5, 0, .78, -.62, bodyM, -.3); // front fairing
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(.028, .028, .66, 10), plastic2);
+    bar.rotation.z = Math.PI / 2; bar.position.set(0, 1.14, -.48); g.add(bar);
+    for (const sd of [-1, 1]) {
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(.04, .04, .15, 10), plastic);
+      grip.rotation.z = Math.PI / 2; grip.position.set(sd * .3, 1.14, -.48); g.add(grip);
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .3, 6), plastic2);
+      stalk.position.set(sd * .3, 1.3, -.5); stalk.rotation.z = sd * .5; g.add(stalk);
+      mkMirror(.17, .1, sd * .38, 1.44, -.52, -sd * .3, 1, sd);
+    }
+    const cl = new THREE.Mesh(new THREE.PlaneGeometry(.3, .17),
+      new THREE.MeshBasicMaterial({ map: clusterTex, toneMapped: false }));
+    cl.position.set(0, 1.2, -.56); cl.rotation.x = -.35; g.add(cl);
+    wheelSpin = new THREE.Group(); // bars turn with steering via group below
+  } else {
+    // dashboard + top pad + glovebox + vents + centre screen
+    box(dims.w * .97, .4, .58, 0, dashY, dashZ, plastic);
+    box(dims.w * .97, .09, .72, 0, dashY + .24, dashZ - .04, plastic2, .16);
+    box(dims.w * .9, .05, .06, 0, dashY + .1, dashZ + .3, trim);
+    for (const vx of [-dims.w * .36, -.12, .12, dims.w * .36])
+      box(.17, .07, .03, vx, dashY + .13, dashZ + .3, plastic2);
+    const screenCnv = document.createElement('canvas'); screenCnv.width = 256; screenCnv.height = 160;
+    const sg = screenCnv.getContext('2d');
+    sg.fillStyle = '#0d1c2c'; sg.fillRect(0, 0, 256, 160);
+    sg.strokeStyle = '#2e9e6b'; sg.lineWidth = 7; sg.beginPath();
+    sg.moveTo(30, 145); sg.quadraticCurveTo(90, 60, 140, 92); sg.quadraticCurveTo(190, 122, 228, 34); sg.stroke();
+    sg.fillStyle = '#e8b64c'; sg.beginPath(); sg.arc(140, 92, 9, 0, 7); sg.fill();
+    sg.fillStyle = '#f4efe4'; sg.font = '900 27px Tahoma'; sg.textAlign = 'center';
+    sg.fillText('طرق اليمن', 128, 34);
+    const screenTex = new THREE.CanvasTexture(screenCnv); screenTex.colorSpace = THREE.SRGBColorSpace;
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(.36, .225),
+      new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
+    screen.position.set(.12, dashY + .22, dashZ + .36); screen.rotation.x = -.1; g.add(screen);
+    // instrument cluster (live canvas)
+    const cl = new THREE.Mesh(new THREE.PlaneGeometry(.47, .264),
+      new THREE.MeshBasicMaterial({ map: clusterTex, toneMapped: false }));
+    cl.position.set(eye[0], dashY + .25, dashZ + .37); cl.rotation.x = -.12; g.add(cl);
+    box(.53, .32, .04, eye[0], dashY + .25, dashZ + .34, plastic2, -.12);
+    // steering column + wheel that really turns
+    const col = new THREE.Mesh(new THREE.CylinderGeometry(.035, .045, .42, 10), plastic2);
+    col.position.set(eye[0], dashY - .02, dashZ + .4); col.rotation.x = 1.12; g.add(col);
+    const wheelTilt = new THREE.Group();
+    wheelTilt.position.set(eye[0], dashY + .04, dashZ + .52); wheelTilt.rotation.x = -.42;
+    wheelSpin = new THREE.Group(); wheelTilt.add(wheelSpin); g.add(wheelTilt);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(.215, .027, 12, 36), plastic);
+    wheelSpin.add(rim);
+    const spoke = (w, h, x, y, rz) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, .035), plastic2);
+      m.position.set(x, y, 0); m.rotation.z = rz; wheelSpin.add(m);
+    };
+    spoke(.4, .055, 0, -.01, 0); spoke(.055, .24, 0, -.12, 0);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(.075, .075, .06, 18), trim);
+    hub.rotation.x = Math.PI / 2; wheelSpin.add(hub);
+    // A-pillars, roof liner, sun visors
+    for (const sd of [-1, 1]) {
+      box(.065, 1.3, .085, sd * dims.w * .54, eye[1] + .2, dashZ + .04, plastic2, .55, 0, sd * .08);
+      box(.44, .03, .24, sd * dims.w * .24, eye[1] + .52, dashZ + .52, seatM, .3);
+      // door panel + handle + speaker
+      box(.07, .62, 1.55, sd * dims.w * .49, dashY - .18, eye[2] + .28, plastic2);
+      box(.05, .05, .34, sd * dims.w * .47, dashY + .02, eye[2] + .1, trim);
+      const spk = new THREE.Mesh(new THREE.CylinderGeometry(.11, .11, .04, 16), plastic);
+      spk.rotation.z = Math.PI / 2; spk.position.set(sd * dims.w * .47, dashY - .34, dashZ + .55); g.add(spk);
+      mkMirror(.24, .15, sd * (dims.w / 2 + .13), eye[1] + .02, dashZ + .3, -sd * .38, 1, sd);
+    }
+    box(dims.w * .98, .06, 1.9, 0, eye[1] + .58, eye[2] + .32, seatM);
+    mkMirror(.34, .12, -.05, eye[1] + .33, dashZ + .44, 0, 1, 0);
+    // hanging misbaha ornament
+    ornament = new THREE.Group(); ornament.position.set(-.05, eye[1] + .26, dashZ + .46); g.add(ornament);
+    for (let i = 0; i < 7; i++) {
+      const bead = new THREE.Mesh(new THREE.SphereGeometry(.011, 8, 6),
+        new THREE.MeshStandardMaterial({ color: i % 2 ? 0x8a5a17 : 0xe8b64c, roughness: .4 }));
+      bead.position.y = -.03 - i * .032; ornament.add(bead);
+    }
+    // seats + console + gear lever (seen when looking around)
+    for (const sx of [eye[0], -eye[0]]) {
+      box(.56, .14, .55, sx, dashY - .42, eye[2] + .42, seatM);
+      box(.56, .78, .14, sx, dashY - .02, eye[2] + .72, seatM, .14);
+      box(.3, .2, .11, sx, dashY + .48, eye[2] + .8, seatM, .14);
+    }
+    box(.34, .34, 1.0, 0, dashY - .4, eye[2] + .3, plastic2);
+    const lever = new THREE.Mesh(new THREE.CylinderGeometry(.018, .024, .3, 8), plastic2);
+    lever.position.set(0, dashY - .12, dashZ + .72); lever.rotation.x = -.25; g.add(lever);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(.04, 12, 10), trim);
+    knob.position.set(0, dashY + .02, dashZ + .68); g.add(knob);
+    // bonnet ahead of the windshield (short on van/bus/truck)
+    const frontZ = -dims.l / 2, bonnetLen = Math.max(.25, (dashZ - .25) - frontZ);
+    if (bonnetLen > .3) box(dims.w * .92, .09, bonnetLen, 0, dashY + .13, frontZ + bonnetLen / 2, bodyM, .045);
+    // wipers resting at the windshield base
+    for (const sd of [-1, 1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set(sd * dims.w * .2, dashY + .23, dashZ + .1);
+      const armW = new THREE.Mesh(new THREE.BoxGeometry(.018, .46, .014), plastic);
+      armW.position.y = .21; pivot.add(armW);
+      pivot.rotation.z = sd * 1.42; pivot.userData.rest = sd * 1.42; pivot.userData.sd = sd;
+      g.add(pivot); wipers.push(pivot);
+    }
+  }
+  return { group: g, wheelSpin, clusterCnv, clusterTex, mirrors, wipers, ornament, eye, lastCluster: 0 };
+}
+function drawCluster(speedKmh, t) {
+  if (!cockpit || t - cockpit.lastCluster < .12) return;
+  cockpit.lastCluster = t;
+  const g = cockpit.clusterCnv.getContext('2d');
+  g.fillStyle = '#10141a'; g.fillRect(0, 0, 512, 288);
+  const dial = (cx, cy, r, frac, label, val, redFrom = 2) => {
+    g.strokeStyle = '#39424c'; g.lineWidth = 10;
+    g.beginPath(); g.arc(cx, cy, r, Math.PI * .78, Math.PI * 2.22); g.stroke();
+    g.strokeStyle = frac > redFrom ? '#e05252' : '#e8b64c';
+    g.beginPath(); g.arc(cx, cy, r, Math.PI * .78, Math.PI * (.78 + 1.44 * clamp(frac, 0, 1))); g.stroke();
+    for (let i = 0; i <= 10; i++) {
+      const a = Math.PI * (.78 + 1.44 * i / 10);
+      g.strokeStyle = '#b9c2cf'; g.lineWidth = i % 5 ? 2.5 : 5;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * (r - 13), cy + Math.sin(a) * (r - 13));
+      g.lineTo(cx + Math.cos(a) * (r - 24), cy + Math.sin(a) * (r - 24)); g.stroke();
+    }
+    const na = Math.PI * (.78 + 1.44 * clamp(frac, 0, 1));
+    g.strokeStyle = '#fff'; g.lineWidth = 6; g.beginPath();
+    g.moveTo(cx, cy); g.lineTo(cx + Math.cos(na) * (r - 20), cy + Math.sin(na) * (r - 20)); g.stroke();
+    g.fillStyle = '#f4efe4'; g.textAlign = 'center';
+    g.font = '900 44px Tahoma'; g.fillText(val, cx, cy + r * .52);
+    g.fillStyle = '#b9c2cf'; g.font = '700 22px Tahoma'; g.fillText(label, cx, cy + r * .52 + 30);
+  };
+  const gear = speedKmh < 2 ? 'N' : speedKmh < 28 ? '1' : speedKmh < 52 ? '2' : speedKmh < 82 ? '3' : speedKmh < 118 ? '4' : '5';
+  const rpm = clamp(.14 + (speedKmh % 34) / 44 + throttle * .24, .1, 1);
+  dial(128, 138, 104, speedKmh / 200, 'كم/ساعة', String(Math.round(speedKmh)));
+  dial(384, 138, 104, rpm, 'RPM x1000', (rpm * 6).toFixed(1), .82);
+  // fuel + temperature bars, gear, odometer
+  g.fillStyle = '#39424c'; g.fillRect(196, 238, 120, 15);
+  g.fillStyle = fuel < 18 ? '#e05252' : '#2e9e6b'; g.fillRect(196, 238, 120 * fuel / 100, 15);
+  g.fillStyle = '#f4efe4'; g.font = '800 21px Tahoma'; g.textAlign = 'center';
+  g.fillText('وقود ' + Math.round(fuel) + '٪', 256, 232);
+  g.font = '900 40px Tahoma'; g.fillStyle = '#e8b64c'; g.fillText(gear, 256, 92);
+  g.fillStyle = '#b9c2cf'; g.font = '700 20px Tahoma';
+  g.fillText((playerD / 1000).toFixed(1) + ' كم', 256, 126);
+  cockpit.clusterTex.needsUpdate = true;
+}
+function renderMirrors() {
+  if (!cockpit || camMode !== 1 || mode !== 'drive') return;
+  const m = cockpit.mirrors[mirrorTick++ % cockpit.mirrors.length];
+  if (!m) return;
+  const q = vehicleMesh.quaternion, p = vehicleMesh.position;
+  const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+  const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+  const eye = new THREE.Vector3(...cockpit.eye).applyQuaternion(q).add(p);
+  m.cam.position.copy(eye).addScaledVector(right, m.side * .42).add(new THREE.Vector3(0, .12, 0));
+  const look = m.cam.position.clone().addScaledVector(fwd, -40).addScaledVector(right, m.side * 13);
+  look.y -= 2.2;
+  m.cam.lookAt(look);
+  cockpit.group.visible = false;
+  renderer.setRenderTarget(m.rt);
+  renderer.render(scene, m.cam);
+  renderer.setRenderTarget(null);
+  cockpit.group.visible = true;
+}
+
 // ---------- camera ----------
+// Drag on the screen to look around (both views); release and it eases back.
+{
+  const el = renderer.domElement;
+  let lastX = 0, lastY = 0, pid = null;
+  el.addEventListener('pointerdown', e => {
+    if (mode !== 'drive') return;
+    pid = e.pointerId; lastX = e.clientX; lastY = e.clientY; look.dragging = true;
+    el.setPointerCapture(pid);
+  });
+  el.addEventListener('pointermove', e => {
+    if (!look.dragging || e.pointerId !== pid) return;
+    const maxYaw = camMode === 1 ? 1.35 : 2.65;
+    look.tYaw = clamp(look.tYaw - (e.clientX - lastX) * .0052, -maxYaw, maxYaw);
+    look.tPitch = clamp(look.tPitch - (e.clientY - lastY) * .0042, -.55, .65);
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  const end = e => {
+    if (e.pointerId !== pid) return;
+    look.dragging = false; pid = null; look.releasedAt = performance.now();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+}
 function updateCamera(dt, t) {
   if (!vehicleMesh) return;
   const p = vehicleMesh.position;
@@ -875,21 +1139,44 @@ function updateCamera(dt, t) {
   const q = vehicleMesh.quaternion;
   const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
   const dims = vehicleMesh.userData.dims;
+  // smooth look offsets; ease back to centre after release
+  if (!look.dragging && performance.now() - look.releasedAt > 650) {
+    look.tYaw = lerp(look.tYaw, 0, clamp(dt * 2.6, 0, 1));
+    look.tPitch = lerp(look.tPitch, 0, clamp(dt * 2.6, 0, 1));
+  }
+  look.yaw = lerp(look.yaw, look.tYaw, clamp(dt * 9, 0, 1));
+  look.pitch = lerp(look.pitch, look.tPitch, clamp(dt * 9, 0, 1));
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
   if (camMode === 1) {
-    const eye = new THREE.Vector3(-dims.w * .22, dims.h * .82, -dims.l * .08).applyQuaternion(q).add(p);
+    const eye = new THREE.Vector3(...(cockpit?.eye || [-dims.w * .22, dims.h * .82, -dims.l * .08]))
+      .applyQuaternion(q).add(p);
     camera.position.copy(eye);
-    const look = eye.clone().addScaledVector(fwd, 30); look.y -= 1.2;
-    camera.lookAt(look);
-    camera.fov = lerp(camera.fov, 68, dt * 4);
+    const dir = fwd.clone().applyAxisAngle(up, look.yaw);
+    const right = new THREE.Vector3().crossVectors(dir, up).normalize();
+    dir.applyAxisAngle(right, -look.pitch - .015);
+    camera.lookAt(eye.clone().addScaledVector(dir, 30));
+    camera.fov = lerp(camera.fov, 70, dt * 4);
+    // live cockpit animation
+    if (cockpit) {
+      if (cockpit.wheelSpin) cockpit.wheelSpin.rotation.z = -steerAngleNow * 2.35;
+      drawCluster(Math.abs(lastSpeed) * 3.6, t);
+      const wiping = weatherNow === 'rain';
+      for (const w of cockpit.wipers)
+        w.rotation.z = wiping ? w.userData.sd * (.25 + Math.abs(Math.sin(t * 6.4)) * 1.05) : w.userData.rest;
+      if (cockpit.ornament) cockpit.ornament.rotation.z = Math.sin(t * 2.1) * .12 - steer * .22;
+    }
   } else {
     const dist = 6.4 + dims.l * .58 + Math.abs(lastSpeed) * .075;
-    const desired = p.clone().addScaledVector(fwd, -dist); desired.y = p.y + 2.35 + dims.h * .38;
+    const backDir = fwd.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), look.yaw);
+    const desired = p.clone().addScaledVector(backDir, -dist);
+    desired.y = p.y + 2.35 + dims.h * .38 + look.pitch * 4.2;
     camPos.lerp(desired, clamp(dt * 4.2, 0, 1));
-    // keep camera above road surface roughly
     const roadY = world.pointAt(playerD).pos.y;
-    camPos.y = Math.max(camPos.y, roadY + 1.6);
+    camPos.y = Math.max(camPos.y, roadY + 1.35);
     camera.position.copy(camPos);
-    camLook.lerp(p.clone().addScaledVector(fwd, 7.5).add(new THREE.Vector3(0, 1.05, 0)), clamp(dt * 7, 0, 1));
+    const lookT = p.clone().addScaledVector(backDir, 7.5)
+      .add(new THREE.Vector3(0, 1.05 + look.pitch * 3.2, 0));
+    camLook.lerp(lookT, clamp(dt * 7, 0, 1));
     camera.lookAt(camLook);
     camera.fov = lerp(camera.fov, 62 + clamp(Math.abs(lastSpeed) * .32, 0, 13), dt * 3);
   }
@@ -943,6 +1230,7 @@ function loop(now) {
   updateTraffic(dt);
   updateCamera(dt, t);
   updateSun();
+  renderMirrors();
   renderer.render(scene, camera);
 }
 
@@ -975,5 +1263,11 @@ async function boot() {
 }
 window.__yemenRoads = { get world() { return world; }, get playerD() { return playerD; },
   get damage() { return damage; }, get mode() { return mode; }, loadRoad, setMode,
-  spawnVehicle, honk, prefs, get traffic() { return traffic; }, get renderInfo() { return renderer.info.render; } };
+  spawnVehicle, honk, prefs, fastTravel, renderRegions, allSpawnPoints, get data() { return DATA; },
+  get traffic() { return traffic; }, get renderInfo() { return renderer.info.render; },
+  get camMode() { return camMode; }, setCamMode(v) { camMode = v; applyCamVisibility(); },
+  get look() { return look; }, dragLook(yaw, pitch) { look.tYaw = yaw; look.tPitch = pitch; look.releasedAt = performance.now() + 1e9; },
+  get fuel() { return fuel; }, get steerAngle() { return steerAngleNow; },
+  get cockpit() { return cockpit; }, get vehicle() { return vehicleMesh; },
+  renderer, scene, sun, clouds };
 boot();

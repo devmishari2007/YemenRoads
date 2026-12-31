@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>طرق اليمن — لعبة قيادة</title>
-<meta name="version" content="1.1.0">
+<meta name="version" content="1.2.0">
 <style>
 :root{--gold:#e8b64c;--ink:#10151d;--panel:rgba(13,18,26,.86);--panel2:rgba(22,30,42,.92);--txt:#f4efe4;--mut:#b9c2cf;--acc:#2e9e6b;--red:#e05252}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -114,7 +114,7 @@ td,th{padding:8px;border-bottom:1px solid rgba(255,255,255,.1);text-align:right}
 <section id="panelRegions" class="panel hidden"><h2>المناطق — <span>روح مباشرة</span></h2>
 <div class="row"><input id="regionSearch" type="search" placeholder="ابحث عن منطقة أو سوق أو حي…" style="flex:1;background:#1a2331;color:var(--txt);border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:11px;font-size:15px"></div>
 <div id="regionList"></div>
-<p class="note">النقاط «الجاهزة» على طرق مبنية فعلًا ببيانات حقيقية، والباقي مداخل قائمة بحالة صادقة حتى تُبنى حزمها. إحداثيات النقاط من OpenStreetMap.</p></section>
+<p class="note">كل نقطة جاهزة تنزلك في مركز المنطقة: وسط السوق أو الشارع الرئيسي والمحلات حولك. النقاط على طرق مبنية ببيانات حقيقية، والباقي بحالة صادقة حتى تُبنى حزمها.</p></section>
 
 <section id="panelGarage" class="panel hidden"><h2>الكراج</h2>
 <div id="garageInfo">
@@ -145,7 +145,7 @@ td,th{padding:8px;border-bottom:1px solid rgba(255,255,255,.1);text-align:right}
 <div class="row"><label>البريك التلقائي</label><button class="chip" id="autoBrakeChip">مفعّل</button><span class="note">يخفف قبل اللفات وخلف السيارات</span></div>
 <div class="row"><label>الصوت</label><input type="range" id="volRange" min="0" max="100" value="80"></div>
 <div class="row"><label>حساسية التوجيه</label><input type="range" id="sensRange" min="50" max="160" value="100"></div>
-<p class="note">كمبيوتر: الأسهم أو WASD للقيادة، مسافة فرامل يد، H بوري، C كاميرا، B بريك تلقائي، R إعادة للطريق، Esc قائمة.</p>
+<p class="note">اسحب الشاشة بإصبعك لتنظر حولك أو تدوّر الكاميرا، وزر «كاميرا» يبدّل بين المنظور الخارجي ومنظور السواقة الداخلي (دركسون وعدادات ومرايا). كمبيوتر: الأسهم أو WASD، مسافة فرامل يد، H بوري، C كاميرا، B بريك تلقائي، R إعادة، Esc قائمة.</p>
 <p class="note" id="creditsNote"></p>
 <div class="row"><label>معلوماتي</label><span class="note" style="font-size:14px;color:var(--txt);font-weight:700">Dev Mishari</span>
 <a class="chip" style="text-decoration:none;color:var(--txt)" href="https://github.com/devmishari2007/YemenRoads" target="_blank" rel="noopener">GitHub — سورس اللعبة</a></div></section>
